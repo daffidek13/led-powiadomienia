@@ -112,6 +112,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         LedClient.get(this).setStateListener(() -> main.post(this::updateHeader));
+        LedClient.get(this).setAppVisible(true);
         AppLog.setListener(all -> {
             if (logView != null) logView.setText(all);
         });
@@ -124,6 +125,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         LedClient.get(this).setStateListener(null);
+        LedClient.get(this).setAppVisible(false);
         AppLog.setListener(null);
     }
 
@@ -253,7 +255,7 @@ public class MainActivity extends Activity {
 
         LinearLayout q = card(page, "Pokaż teraz", null);
         buttons(q, new String[]{"🕒 Zegar", "⛅ Pogoda", "✉️ Test"}, new View.OnClickListener[]{
-                v -> LedClient.get(this).showClock(),
+                v -> LedClient.get(this).showClock(true),
                 v -> showWeatherNow(),
                 v -> LedClient.get(this).showMessage("Test: ", 0xFFC107, "Zażółć gęślą jaźń – działa!")});
 
@@ -356,7 +358,7 @@ public class MainActivity extends Activity {
                             LedClient led = LedClient.get(this);
                             if (h.thumb != null) {
                                 led.previewNext = "Gorący Strzał";
-                                led.showImage(h.thumb);
+                                led.showImage(h.thumb, true);
                             }
                             led.showScrollText("Gorący strzał: ", 0xFF3D00, h.displayText());
                         }});
@@ -439,6 +441,86 @@ public class MainActivity extends Activity {
         slider(v, "Długość", " s", 2, 10, prefs.videoLength(), prefs::setVideoLength);
         v.addView(button("Wybierz film", true, x -> pick("video/*", REQ_VIDEO)),
                 new LinearLayout.LayoutParams(-1, dp(48)));
+
+        LinearLayout m = card(page, "💾 Pamięć ekranu", "Ekran ma 10 miejsc na zapisane rzeczy – pokazuje je "
+                + "od razu, bez wysyłania. Dotknij miejsca, żeby je pokazać, wgrać coś nowego albo usunąć.");
+        SlotStore store = new SlotStore(this);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            for (int k = 0; k < 5; k++) {
+                final int n = r * 5 + k + 1;
+                SlotStore.Slot sl = store.get(n);
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER_HORIZONTAL);
+                tile.setPadding(dp(4), dp(6), dp(4), dp(6));
+                tile.setBackground(round(CARD2, 10));
+                LedPreviewView pv = new LedPreviewView(this);
+                pv.setPixels(sl != null ? sl.preview : null);
+                tile.addView(pv, new LinearLayout.LayoutParams(-1, -2));
+                TextView lb = text(n + (sl != null ? "" : " · ?"), 11, sl != null ? TEXT : MUTED, true);
+                lb.setGravity(Gravity.CENTER);
+                tile.addView(lb);
+                tile.setOnClickListener(x -> slotMenu(n));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                row.addView(tile, lp);
+            }
+            m.addView(row);
+        }
+        hint(m, "„?” = nie wiemy, co tam jest (np. wgrane aplikacją iPixel Color) – możesz to pokazać na ekranie. "
+                + "Do pamięci zapisuję dopiero wtedy, gdy ekran poprawnie wyświetli daną rzecz.");
+    }
+
+    private int pendingSlot;
+
+    private void slotMenu(int n) {
+        SlotStore.Slot sl = new SlotStore(this).get(n);
+        String[] items = {"Pokaż na ekranie", "Wgraj zdjęcie", "Wgraj fragment filmu", "Wgraj tekst", "Usuń"};
+        new AlertDialog.Builder(this)
+                .setTitle("Miejsce " + n + (sl != null ? ": " + sl.label : ""))
+                .setItems(items, (d, which) -> {
+                    LedClient led = LedClient.get(this);
+                    switch (which) {
+                        case 0:
+                            led.showSlot(n);
+                            showTab(TAB_MEDIA);
+                            break;
+                        case 1:
+                            pendingSlot = n;
+                            pick("image/*", REQ_PHOTO);
+                            break;
+                        case 2:
+                            pendingSlot = n;
+                            pick("video/*", REQ_VIDEO);
+                            break;
+                        case 3:
+                            final EditText et = new EditText(this);
+                            et.setHint("Tekst do przewijania");
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Tekst w miejscu " + n)
+                                    .setView(et)
+                                    .setPositiveButton("Zapisz", (dd, ww) -> {
+                                        String t = et.getText().toString().trim();
+                                        if (t.isEmpty()) return;
+                                        led.saveTextToSlot(n, t, 0xFFC107);
+                                        showTab(TAB_MEDIA);
+                                    })
+                                    .setNegativeButton("Anuluj", null)
+                                    .show();
+                            break;
+                        default:
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Usunąć miejsce " + n + "?")
+                                    .setPositiveButton("Usuń", (dd, ww) -> {
+                                        led.deleteSlot(n);
+                                        showTab(TAB_MEDIA);
+                                    })
+                                    .setNegativeButton("Anuluj", null)
+                                    .show();
+                    }
+                })
+                .show();
     }
 
     // ================================================================== akcje
@@ -456,7 +538,7 @@ public class MainActivity extends Activity {
                 AppLog.i("Pogoda " + prefs.city() + ": " + Math.round(w.temp) + "°, " + WeatherService.describe(w.code));
                 LedClient led = LedClient.get(this);
                 led.previewNext = "Pogoda";
-                led.showImage(WeatherScreen.render(w.temp, w.max, w.min, w.code, w.day, w.rainPct));
+                led.showImage(WeatherScreen.render(w.temp, w.max, w.min, w.code, w.day, w.rainPct), true);
             } catch (Exception e) {
                 main.post(() -> toast("Nie udało się pobrać pogody: " + e.getMessage()));
             }
@@ -537,13 +619,16 @@ public class MainActivity extends Activity {
         if (VisualizerService.running) VisualizerService.stop(this);
         final LedClient led = LedClient.get(this);
         final int w = led.screenW(), h = led.screenH();
+        final int slot = pendingSlot;
+        pendingSlot = 0;
         if (req == REQ_PHOTO) {
-            toast("Wysyłam zdjęcie…");
+            toast(slot > 0 ? "Wgrywam zdjęcie do miejsca " + slot + "…" : "Wysyłam zdjęcie…");
             new Thread(() -> {
                 try {
                     int[] px = MediaTools.photo(this, uri, w, h);
                     AppLog.i("Zdjęcie przygotowane (" + w + "×" + h + "), wysyłam…");
-                    led.holdPhoto(px, w, h);
+                    if (slot > 0) led.saveImageToSlot(slot, px, w, h, "Zdjęcie");
+                    else led.holdPhoto(px, w, h);
                 } catch (Throwable e) {
                     AppLog.i("Zdjęcie: " + e);
                     main.post(() -> toast("Nie udało się odczytać zdjęcia: " + e.getMessage()));
@@ -555,7 +640,8 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 try {
                     MediaTools.Clip clip = MediaTools.videoGif(this, uri, start, len, w, h, AppLog::i);
-                    led.holdGif(clip.gif, clip.first32);
+                    if (slot > 0) led.saveGifToSlot(slot, clip.gif, clip.first32, "Animacja");
+                    else led.holdGif(clip.gif, clip.first32);
                 } catch (Throwable e) {
                     AppLog.i("Film: " + e);
                     main.post(() -> toast("Nie udało się przerobić filmu: " + e.getMessage()));

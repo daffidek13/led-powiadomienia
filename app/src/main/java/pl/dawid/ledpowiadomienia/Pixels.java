@@ -24,6 +24,13 @@ public final class Pixels {
         return out;
     }
 
+    /** Lekkie zaokrąglenie kolorów – mniejszy plik, bez widocznej różnicy na LED-ach. */
+    public static int[] posterize(int[] px) {
+        int[] out = new int[px.length];
+        for (int i = 0; i < px.length; i++) out[i] = px[i] & 0xF8F8F8;
+        return out;
+    }
+
     /** Podgląd trybu rytmu: 11 słupków z komendy. */
     public static int[] rhythmPreview(byte[] cmd) {
         int[] px = new int[1024];

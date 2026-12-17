@@ -91,6 +91,16 @@ public final class IPixelProtocol {
         return frameWindows(payload.toByteArray(), 0x00, 0x01, 0x00, saveSlot);
     }
 
+    /** Pokazuje zawartość zapisanego slotu (pusty slot = ekran przełącza zapisane po kolei). */
+    public static byte[] showSlot(int n) {
+        return new byte[]{7, 0, 8, (byte) 0x80, 1, 0, (byte) n};
+    }
+
+    /** Usuwa slot. */
+    public static byte[] deleteSlot(int n) {
+        return new byte[]{7, 0, 2, 1, 1, 0, (byte) n};
+    }
+
     /** Animacja GIF w rozmiarze ekranu – ekran odtwarza ją sam, w pętli. */
     public static List<byte[]> gifWindows(byte[] gif, int saveSlot) {
         return frameWindows(gif, 0x03, 0x00, 0x02, saveSlot);

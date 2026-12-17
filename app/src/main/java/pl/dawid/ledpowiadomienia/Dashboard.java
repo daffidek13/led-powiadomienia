@@ -19,6 +19,12 @@ public final class Dashboard {
     private static final long WEATHER_MAX_AGE = 30 * 60_000L;
 
     private static Dashboard instance;
+    private static volatile long pausedUntil;
+
+    /** Po kliknięciu użytkownika tablica czeka minutę, żeby nie nadpisać jego wyboru. */
+    public static void pauseAfterUserAction() {
+        pausedUntil = System.currentTimeMillis() + 60_000L;
+    }
 
     public static synchronized Dashboard get(Context ctx) {
         if (instance == null) instance = new Dashboard(ctx.getApplicationContext());
@@ -69,7 +75,8 @@ public final class Dashboard {
                 return;
             }
             LedClient led = LedClient.get(ctx);
-            if (led.isBusy() || VisualizerService.running || led.mediaHold()) {
+            if (led.isBusy() || VisualizerService.running || led.mediaHold()
+                    || System.currentTimeMillis() < pausedUntil) {
                 main.postDelayed(this, 3000);
                 return;
             }

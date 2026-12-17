@@ -65,76 +65,117 @@ public final class LedClient {
         worker.setRemoveOnCancelPolicy(true);
     }
 
-    // ---------------------------------------------------------------- API
+    // ---------------------------------------------------------------- kolejka
 
-    /** Pokazuje powiadomienie: etykieta w kolorze aplikacji + treść na biało. */
-    /** Do kiedy trwa wyświetlanie powiadomienia (tablica wtedy czeka). */
-    private volatile long busyUntil;
+    private interface Task { void run() throws Exception; }
 
-    /** Czy trwa powiadomienie albo coś czeka w kolejce. */
-    public boolean isBusy() {
-        return System.currentTimeMillis() < busyUntil || !worker.getQueue().isEmpty();
+    /** Ile zadań czeka lub trwa (bez zaplanowanych na później). */
+    private final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Gdy aplikacja jest na ekranie – trzymamy połączenie, żeby kliknięcia działały od razu. */
+    private volatile boolean appVisible;
+
+    public void setAppVisible(boolean v) {
+        appVisible = v;
+        if (v) submit(false, () -> { }); // połącz od razu w tle
+        else scheduleIdle();
     }
 
-    public void showMessage(String label, int labelColor, String body) {
-        if (worker.getQueue().size() > 4) {
-            AppLog.i("Za dużo powiadomień w kolejce, pomijam: " + label);
-            return;
+    /**
+     * @param user true = kliknięcie użytkownika: wyrzucamy z kolejki to, co czekało (tablica, klatki),
+     *             żeby jego akcja poszła od razu
+     */
+    private void submit(boolean user, Task t) {
+        if (user) {
+            // wyrzucamy zadania czekające na wykonanie (nie te zaplanowane na później)
+            int removed = 0;
+            for (Runnable r : worker.getQueue().toArray(new Runnable[0])) {
+                if (r instanceof java.util.concurrent.Delayed
+                        && ((java.util.concurrent.Delayed) r).getDelay(TimeUnit.MILLISECONDS) <= 0
+                        && worker.remove(r)) removed++;
+            }
+            if (removed > 0) pending.addAndGet(-removed);
+            Dashboard.pauseAfterUserAction();
         }
-        busyUntil = System.currentTimeMillis() + prefs.duration() * 1000L + 5000;
+        pending.incrementAndGet();
         worker.execute(() -> {
             cancelIdle();
             try {
-                busyUntil = System.currentTimeMillis() + prefs.duration() * 1000L + 5000;
-                if (!sendText(label, labelColor, body)) return;
-                AppLog.i("Wysłano: " + label + shorten(body));
-                Thread.sleep(prefs.duration() * 1000L);
-                List<byte[]> held = heldWindows;
-                if (hold && held != null && worker.getQueue().isEmpty()) {
-                    for (byte[] w : held) sendMessage(w, true); // wracamy do zdjęcia/animacji
-                } else if (prefs.clockAfter() && !prefs.dashboard() && worker.getQueue().isEmpty()) {
-                    sendMessage(clockCommand(), true);
-                }
+                if (ensureConnected()) t.run();
             } catch (InterruptedException ignored) {
             } catch (Exception e) {
                 AppLog.i("Błąd: " + e);
                 closeGatt();
             } finally {
-                busyUntil = 0;
+                pending.decrementAndGet();
                 scheduleIdle();
             }
         });
     }
 
-    /** Przewijany tekst bez czekania (używa tablica). */
-    public void showScrollText(String label, int labelColor, String body) {
-        worker.execute(() -> {
-            cancelIdle();
-            try {
-                sendText(label, labelColor, body);
-            } catch (Exception e) {
-                AppLog.i("Błąd: " + e);
-                closeGatt();
-            }
-            scheduleIdle();
+    /** Do kiedy trwa wyświetlanie powiadomienia (tablica wtedy czeka). */
+    private volatile long busyUntil;
+    private ScheduledFuture<?> restoreTask;
+
+    /** Czy trwa powiadomienie albo coś czeka w kolejce. */
+    public boolean isBusy() {
+        return System.currentTimeMillis() < busyUntil || pending.get() > 0;
+    }
+
+    // ---------------------------------------------------------------- API
+
+    /** Powiadomienie: etykieta w kolorze aplikacji + treść na biało; po czasie wraca poprzedni widok. */
+    public void showMessage(String label, int labelColor, String body) {
+        if (pending.get() > 4) {
+            AppLog.i("Za dużo powiadomień w kolejce, pomijam: " + label);
+            return;
+        }
+        final long dur = prefs.duration() * 1000L;
+        busyUntil = System.currentTimeMillis() + dur + 3000;
+        submit(false, () -> {
+            busyUntil = System.currentTimeMillis() + dur;
+            sendText(label, labelColor, body, 0);
+            AppLog.i("Wysłano: " + label + shorten(body));
+            if (restoreTask != null) restoreTask.cancel(false);
+            restoreTask = worker.schedule(() -> {
+                busyUntil = 0;
+                if (pending.get() > 0) return;
+                try {
+                    List<byte[]> held = heldWindows;
+                    if (hold && held != null) {
+                        if (ensureConnected()) for (byte[] w : held) sendMessage(w, true, 3000);
+                    } else if (prefs.clockAfter() && !prefs.dashboard() && !VisualizerService.running) {
+                        if (ensureConnected()) sendMessage(clockCommand(), true, 500);
+                    }
+                } catch (Exception e) {
+                    AppLog.i("Błąd: " + e);
+                }
+            }, dur, TimeUnit.MILLISECONDS);
         });
     }
 
-    /** Obrazek 32x32 (piksele 0xRRGGBB). */
+    /** Przewijany tekst (tablica). */
+    public void showScrollText(String label, int labelColor, String body) {
+        submit(false, () -> sendText(label, labelColor, body, 0));
+    }
+
+    /** Przewijany tekst – kliknięcie użytkownika. */
+    public void showScrollTextNow(String label, int labelColor, String body) {
+        submit(true, () -> sendText(label, labelColor, body, 0));
+    }
+
+    /** Obrazek 32x32 z tablicy (pogoda, Gorący Strzał). */
     public void showImage(int[] rgb32x32) {
-        worker.execute(() -> {
-            cancelIdle();
-            try {
-                setPreview(rgb32x32, previewNext != null ? previewNext : "Obrazek");
-                previewNext = null;
-                if (ensureConnected()) {
-                    for (byte[] w : IPixelProtocol.imageWindows(png(rgb32x32), 0)) sendMessage(w, true);
-                }
-            } catch (Exception e) {
-                AppLog.i("Błąd obrazka: " + e);
-                closeGatt();
-            }
-            scheduleIdle();
+        showImage(rgb32x32, false);
+    }
+
+    public void showImage(int[] rgb32x32, boolean user) {
+        final String label = previewNext != null ? previewNext : "Obrazek";
+        previewNext = null;
+        if (user) setPreview(rgb32x32, label);
+        submit(user, () -> {
+            setPreview(rgb32x32, label);
+            sendImage(fit(rgb32x32), screenW, screenH, 0);
         });
     }
 
@@ -142,47 +183,31 @@ public final class LedClient {
 
     /** Klatka wizualizera – wysyłana bez czekania; gdy ekran jest zajęty, klatka przepada. */
     public void sendRhythm(byte[] cmd) {
-        if (System.currentTimeMillis() < busyUntil || !worker.getQueue().isEmpty()) return;
-        worker.execute(() -> {
-            cancelIdle();
-            try {
-                if (ensureConnected()) writeChunk(cmd, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE, 1);
-                if (++rhythmCount % 4 == 0) setPreview(Pixels.rhythmPreview(cmd), "Wizualizer (wbudowany styl)");
-            } catch (Exception e) {
-                AppLog.i("Błąd wizualizera: " + e);
-                closeGatt();
-            }
-            scheduleIdle();
+        if (System.currentTimeMillis() < busyUntil || pending.get() > 0) return;
+        submit(false, () -> {
+            writeChunk(cmd, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE, 1);
+            if (++rhythmCount % 4 == 0) setPreview(Pixels.rhythmPreview(cmd), "Wizualizer (wbudowany styl)");
         });
     }
 
     private int framesSent;
     private long framesSince;
 
-    /** Klatka wizualizera na ramce (obrazek). Gdy ekran jest zajęty – klatka przepada. */
+    /** Klatka wizualizera "muzyka + informacje" (obrazek). Gdy ekran jest zajęty – klatka przepada. */
     public void sendFrame(int[] rgb32x32) {
-        if (System.currentTimeMillis() < busyUntil || !worker.getQueue().isEmpty()) return;
-        worker.execute(() -> {
-            cancelIdle();
-            try {
-                if (ensureConnected()) {
-                    setPreview(rgb32x32, "Wizualizer");
-                    for (byte[] w : IPixelProtocol.imageWindows(png(rgb32x32), 0)) sendMessage(w, true, 600);
-                    framesSent++;
-                    long now = System.currentTimeMillis();
-                    if (framesSince == 0) framesSince = now;
-                    if (now - framesSince >= 10_000) {
-                        AppLog.i(String.format(java.util.Locale.US, "Ramka: %.1f klatek/s",
-                                framesSent * 1000.0 / (now - framesSince)));
-                        framesSent = 0;
-                        framesSince = now;
-                    }
-                }
-            } catch (Exception e) {
-                AppLog.i("Błąd klatki: " + e);
-                closeGatt();
+        if (System.currentTimeMillis() < busyUntil || pending.get() > 0) return;
+        submit(false, () -> {
+            setPreview(rgb32x32, "Wizualizer");
+            for (byte[] w : IPixelProtocol.imageWindows(png(rgb32x32), 0)) sendMessage(w, true, 600);
+            framesSent++;
+            long now = System.currentTimeMillis();
+            if (framesSince == 0) framesSince = now;
+            if (now - framesSince >= 10_000) {
+                AppLog.i(String.format(java.util.Locale.US, "Wizualizer: %.1f klatek/s",
+                        framesSent * 1000.0 / (now - framesSince)));
+                framesSent = 0;
+                framesSince = now;
             }
-            scheduleIdle();
         });
     }
 
@@ -202,80 +227,157 @@ public final class LedClient {
     /** Etykieta podglądu dla najbliższego obrazka (np. "Pogoda"). */
     public volatile String previewNext;
 
-    /** Zdjęcie 32x32 zostaje na ekranie, aż wrócisz do tablicy. */
+    /** Zdjęcie w rozmiarze ekranu – zostaje, aż wrócisz do tablicy. */
     public void holdPhoto(int[] rgb, int w, int h) {
-        setPreview(Pixels.fit(rgb, w, h, 32, 32), "Zdjęcie (przypięte)");
-        holdWindows(IPixelProtocol.imageWindows(PngEncoder.encodeRgb(rgb, w, h), 0), "Zdjęcie");
-    }
-
-    /** Animowany GIF 32x32 – ekran odtwarza go w pętli, aż wrócisz do tablicy. */
-    public void holdGif(byte[] gif, int[] firstFrame32) {
-        setPreview(firstFrame32, "Animacja z filmu (przypięta)");
-        holdWindows(IPixelProtocol.gifWindows(gif, 0), "Animacja");
-    }
-
-    private void holdWindows(List<byte[]> windows, String what) {
         hold = true;
-        heldWindows = windows;
-        worker.execute(() -> {
-            cancelIdle();
-            try {
-                if (ensureConnected()) {
-                    boolean ok = true;
-                    for (byte[] w : windows) ok &= sendMessage(w, true);
-                    AppLog.i(what + (ok ? " wysłane." : " wysłane, ale ekran nie potwierdził."));
-                }
-            } catch (Exception e) {
-                AppLog.i("Błąd: " + e);
-                closeGatt();
-            }
-            scheduleIdle();
+        heldWindows = null;
+        setPreview(Pixels.fit(rgb, w, h, 32, 32), "Zdjęcie (przypięte)");
+        submit(true, () -> {
+            List<byte[]> sent = sendImage(rgb, w, h, 0);
+            heldWindows = sent;
+            if (sent != null) AppLog.i("Zdjęcie na ekranie.");
         });
     }
 
-    private boolean sendText(String label, int labelColor, String body) throws InterruptedException {
+    /** Animacja – ekran odtwarza ją w pętli, aż wrócisz do tablicy. */
+    public void holdGif(byte[] gif, int[] firstFrame32) {
+        hold = true;
+        List<byte[]> windows = IPixelProtocol.gifWindows(gif, 0);
+        heldWindows = windows;
+        setPreview(firstFrame32, "Animacja z filmu (przypięta)");
+        submit(true, () -> {
+            boolean ok = true;
+            for (byte[] win : windows) ok &= sendMessage(win, true, 4000);
+            AppLog.i("Animacja " + gif.length / 1024 + " KB " + (ok ? "wysłana." : "– ekran nie potwierdził."));
+        });
+    }
+
+    /**
+     * Wysyła obrazek. Gdy ekran nie potwierdzi PNG, próbuje jeszcze raz jako GIF (jedna klatka).
+     * Zwraca okna, które zadziałały (do ponownego wysłania po powiadomieniu).
+     */
+    private List<byte[]> sendImage(int[] rgb, int w, int h, int slot) {
+        int[] q = Pixels.posterize(rgb);
+        byte[] png = PngEncoder.encodeRgb(q, w, h);
+        List<byte[]> windows = IPixelProtocol.imageWindows(png, slot);
+        boolean ok = true;
+        for (byte[] win : windows) ok &= sendMessage(win, true, 3000);
+        if (ok) return windows;
+        AppLog.i("Ekran nie potwierdził obrazka PNG (" + png.length + " B) – próbuję jako GIF.");
+        byte[] gif = GifEncoder.encode(java.util.Collections.singletonList(q), w, h, 100);
+        List<byte[]> gw = IPixelProtocol.gifWindows(gif, slot);
+        boolean ok2 = true;
+        for (byte[] win : gw) ok2 &= sendMessage(win, true, 3000);
+        AppLog.i(ok2 ? "Obrazek wysłany jako GIF." : "Ekran nie potwierdził obrazka.");
+        return ok2 ? gw : null;
+    }
+
+    /** Czy wysłanie powiodło się na zwykłym podglądzie (bez slotu) – warunek zapisu do slotu. */
+    private boolean allAcked(List<byte[]> windows, long timeout) {
+        boolean ok = true;
+        for (byte[] w : windows) ok &= sendMessage(w, true, timeout);
+        return ok;
+    }
+
+    private void sendText(String label, int labelColor, String body, int slot) {
         TextRenderer.Chunks ch = TextRenderer.render(
                 new String[]{label, body},
                 new int[]{labelColor, 0xFFFFFF},
                 prefs.textSize());
         List<byte[]> windows = IPixelProtocol.textWindows(ch.rows, ch.colors,
-                IPixelProtocol.ANIM_SCROLL_LEFT, prefs.speed(), labelColor, 0);
-        setPreview(Pixels.textPreview(ch.rows, ch.colors), "Tekst: " + label + body);
-        if (!ensureConnected()) return false;
+                IPixelProtocol.ANIM_SCROLL_LEFT, prefs.speed(), labelColor, slot);
+        if (slot == 0) setPreview(Pixels.textPreview(ch.rows, ch.colors), "Tekst: " + label + body);
         boolean ok = true;
-        for (byte[] w : windows) ok &= sendMessage(w, true);
+        for (byte[] w : windows) ok &= sendMessage(w, true, 3000);
         if (!ok) AppLog.i("Ekran nie potwierdził odbioru tekstu.");
-        return true;
     }
 
     public void applyBrightness() {
-        worker.execute(() -> {
-            cancelIdle();
-            try {
-                if (ensureConnected()) {
-                    sendMessage(IPixelProtocol.brightness(prefs.brightness()), true);
-                    AppLog.i("Jasność: " + prefs.brightness() + "%");
-                }
-            } catch (InterruptedException ignored) {
-            }
-            scheduleIdle();
+        submit(true, () -> {
+            sendMessage(IPixelProtocol.brightness(prefs.brightness()), true, 500);
+            AppLog.i("Jasność: " + prefs.brightness() + "%");
         });
     }
 
+    /** Zegar z tablicy. */
     public void showClock() {
-        worker.execute(() -> {
-            cancelIdle();
+        showClock(false);
+    }
+
+    public void showClock(boolean user) {
+        if (user) setPreview(Pixels.clockPreview(), "Zegar");
+        submit(user, () -> {
             setPreview(Pixels.clockPreview(), "Zegar");
-            try {
-                if (ensureConnected()) sendMessage(clockCommand(), true);
-            } catch (InterruptedException ignored) {
-            }
-            scheduleIdle();
+            sendMessage(clockCommand(), true, 500);
         });
     }
 
     public void disconnectNow() {
         worker.execute(this::closeGatt);
+    }
+
+    // ---------------------------------------------------------------- pamięć ekranu (sloty)
+
+    /** Zapisuje obrazek w slocie i od razu go pokazuje. */
+    public void saveImageToSlot(int slot, int[] rgb, int w, int h, String label) {
+        int[] prev = Pixels.fit(rgb, w, h, 32, 32);
+        new SlotStore(ctx).put(slot, prev, label);
+        setPreview(prev, "Slot " + slot + ": " + label);
+        submit(true, () -> {
+            // najpierw próba bez zapisu – do slotu trafia tylko to, co ekran poprawnie przyjął
+            if (sendImage(rgb, w, h, 0) == null) {
+                new SlotStore(ctx).remove(slot);
+                AppLog.i("Nie zapisuję w slocie " + slot + " – ekran nie przyjął obrazka.");
+                return;
+            }
+            sendImage(rgb, w, h, slot);
+            AppLog.i("Zapisano w slocie " + slot + ": " + label);
+        });
+    }
+
+    public void saveGifToSlot(int slot, byte[] gif, int[] first32, String label) {
+        new SlotStore(ctx).put(slot, first32, label);
+        setPreview(first32, "Slot " + slot + ": " + label);
+        submit(true, () -> {
+            if (!allAcked(IPixelProtocol.gifWindows(gif, 0), 4000)) {
+                new SlotStore(ctx).remove(slot);
+                AppLog.i("Nie zapisuję w slocie " + slot + " – ekran nie przyjął animacji.");
+                return;
+            }
+            boolean ok = allAcked(IPixelProtocol.gifWindows(gif, slot), 4000);
+            AppLog.i((ok ? "Zapisano w slocie " : "Slot – brak potwierdzenia: ") + slot + ": " + label);
+        });
+    }
+
+    public void saveTextToSlot(int slot, String text, int color) {
+        TextRenderer.Chunks ch = TextRenderer.render(new String[]{text}, new int[]{color}, prefs.textSize());
+        int[] prev = Pixels.textPreview(ch.rows, ch.colors);
+        new SlotStore(ctx).put(slot, prev, "Tekst: " + text);
+        setPreview(prev, "Slot " + slot + ": " + text);
+        submit(true, () -> {
+            sendText("", color, text, slot);
+            AppLog.i("Zapisano tekst w slocie " + slot + ".");
+        });
+    }
+
+    /** Pokazuje zawartość slotu (zostaje na ekranie jak przypięte zdjęcie). */
+    public void showSlot(int slot) {
+        hold = true;
+        heldWindows = null;
+        SlotStore.Slot s = new SlotStore(ctx).get(slot);
+        setPreview(s != null ? s.preview : null, "Slot " + slot + (s != null ? ": " + s.label : " (nieznana zawartość)"));
+        submit(true, () -> {
+            sendMessage(IPixelProtocol.showSlot(slot), true, 800);
+            heldWindows = java.util.Collections.singletonList(IPixelProtocol.showSlot(slot));
+        });
+    }
+
+    public void deleteSlot(int slot) {
+        new SlotStore(ctx).remove(slot);
+        submit(true, () -> {
+            sendMessage(IPixelProtocol.deleteSlot(slot), true, 800);
+            AppLog.i("Usunięto slot " + slot + ".");
+        });
     }
 
     // ---------------------------------------------------------------- BLE
@@ -363,8 +465,8 @@ public final class LedClient {
         // Przywitanie: odczyt informacji o urządzeniu + ustawienie godziny.
         Calendar c = Calendar.getInstance();
         sendMessage(IPixelProtocol.deviceInfo(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE),
-                c.get(Calendar.SECOND)), true);
-        sendMessage(IPixelProtocol.brightness(prefs.brightness()), true);
+                c.get(Calendar.SECOND)), true, 1500);
+        sendMessage(IPixelProtocol.brightness(prefs.brightness()), true, 500);
         return true;
     }
 
@@ -438,7 +540,7 @@ public final class LedClient {
 
     private void scheduleIdle() {
         cancelIdle();
-        if ((prefs.dashboard() && prefs.enabled()) || VisualizerService.running || hold) return; // zostajemy połączeni
+        if ((prefs.dashboard() && prefs.enabled()) || VisualizerService.running || hold || appVisible) return; // zostajemy połączeni
         idleTask = worker.schedule(() -> {
             if (gatt != null) {
                 closeGatt();
