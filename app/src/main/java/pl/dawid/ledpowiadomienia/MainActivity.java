@@ -308,6 +308,11 @@ public class MainActivity extends Activity {
             restartDashboard();
         });
         slider(c, "Zmiana widoku co", " s", 8, 60, prefs.cycleSeconds(), prefs::setCycleSeconds);
+        switchRow(c, "Własny zegar z pogodą", "Odświeżany co minutę z telefonu. Wyłączone = wbudowany zegar "
+                + "ekranu, który chodzi także bez telefonu.", prefs.ownClock(), v -> {
+                    prefs.setOwnClock(v);
+                    LedClient.get(this).showClock(true);
+                });
 
         Dashboard d = Dashboard.get(this);
         LinearLayout w = card(page, "⛅ Pogoda", null);

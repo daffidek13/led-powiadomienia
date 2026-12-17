@@ -63,6 +63,12 @@ public final class LedClient {
         this.screenH = prefs.screenH();
         // anulowany licznik bezczynności nie może zostawać w kolejce (sprawdzamy, czy kolejka jest pusta)
         worker.setRemoveOnCancelPolicy(true);
+        worker.scheduleWithFixedDelay(() -> {
+            try {
+                clockTick();
+            } catch (Exception ignored) {
+            }
+        }, 5, 5, TimeUnit.SECONDS);
     }
 
     // ---------------------------------------------------------------- kolejka
@@ -145,7 +151,7 @@ public final class LedClient {
                     if (hold && held != null) {
                         if (ensureConnected()) for (byte[] w : held) sendMessage(w, true, 3000);
                     } else if (prefs.clockAfter() && !prefs.dashboard() && !VisualizerService.running) {
-                        if (ensureConnected()) sendMessage(clockCommand(), true, 500);
+                        if (ensureConnected()) sendClockNow();
                     }
                 } catch (Exception e) {
                     AppLog.i("Błąd: " + e);
@@ -305,11 +311,42 @@ public final class LedClient {
     }
 
     public void showClock(boolean user) {
-        if (user) setPreview(Pixels.clockPreview(), "Zegar");
-        submit(user, () -> {
+        if (user) setPreview(clockFrame(), "Zegar");
+        submit(user, this::sendClockNow);
+    }
+
+    // ---- zegar: własny (rysowany w telefonie, odświeżany co minutę) albo wbudowany w ekran
+
+    private volatile boolean clockActive;
+    private volatile int clockMinute = -1;
+
+    /** Karta zegara: godzina, pogoda (jeśli jest) i data. */
+    private int[] clockFrame() {
+        Calendar c = Calendar.getInstance();
+        String t = String.format(java.util.Locale.US, "%d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
+        String d = String.format(java.util.Locale.US, "%d.%02d", c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1);
+        WeatherService.Weather w = prefs.showWeather() ? Dashboard.get(ctx).weatherCached() : null;
+        return EdgeFrame.render(null, null, t, w, d);
+    }
+
+    private void sendClockNow() {
+        clockMinute = Calendar.getInstance().get(Calendar.MINUTE);
+        if (prefs.ownClock()) {
+            int[] f = clockFrame();
+            setPreview(f, "Zegar");
+            sendImage(fit(f), screenW, screenH, 0);
+        } else {
             setPreview(Pixels.clockPreview(), "Zegar");
             sendMessage(clockCommand(), true, 500);
-        });
+        }
+    }
+
+    /** Co kilka sekund: jeśli na ekranie jest nasz zegar, a minuta się zmieniła – odśwież go. */
+    private void clockTick() {
+        if (!clockActive || !prefs.ownClock() || !prefs.enabled()) return;
+        if (Calendar.getInstance().get(Calendar.MINUTE) == clockMinute) return;
+        if (isBusy() || hold || VisualizerService.running) return;
+        submit(false, this::sendClockNow);
     }
 
     public void disconnectNow() {
@@ -672,6 +709,7 @@ public final class LedClient {
     public boolean isConnected() { return connected && writeChar != null; }
 
     void setPreview(int[] px, String label) {
+        clockActive = "Zegar".equals(label);
         previewPx = px;
         previewLabel = label;
         fireState();

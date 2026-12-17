@@ -100,6 +100,10 @@ public final class Prefs {
     public int videoLength() { return sp.getInt("videoLength", 5); }
     public void setVideoLength(int v) { sp.edit().putInt("videoLength", v).apply(); }
 
+    /** Własny zegar (ładniejszy, z pogodą) zamiast wbudowanego w ekran. */
+    public boolean ownClock() { return sp.getBoolean("ownClock", true); }
+    public void setOwnClock(boolean v) { sp.edit().putBoolean("ownClock", v).apply(); }
+
     public int screenW() { return sp.getInt("sw", 32); }
     public int screenH() { return sp.getInt("sh", 32); }
     public void setScreenSize(int w, int h) { sp.edit().putInt("sw", w).putInt("sh", h).apply(); }
