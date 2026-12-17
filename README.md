@@ -1,0 +1,24 @@
+# LED Powiadomienia
+
+Aplikacja na Androida, która wysyła powiadomienia z telefonu na wyświetlacz LED 32x32 „iPixel Color” (np. LED pixel scherm z Action).
+Nazwa aplikacji pojawia się w jej kolorze (WhatsApp na zielono, Messenger na niebiesko…), a treść przewija się na biało. Potem ekran wraca do zegara.
+
+## Zbudowanie APK (GitHub Actions)
+1. Utwórz nowe repozytorium na GitHubie (może być prywatne).
+2. Wgraj do niego całą zawartość tego folderu (razem z ukrytym folderem `.github`).
+3. Wejdź w zakładkę **Actions** → „Build APK”. Po kilku minutach pobierz plik `LED-Powiadomienia-apk` (zip z APK w środku).
+
+## Pierwsze uruchomienie
+1. Zainstaluj APK (zezwól na instalację z nieznanych źródeł).
+2. **Zamknij aplikację iPixel Color** – ekran przyjmuje tylko jedno połączenie naraz.
+3. W aplikacji po kolei: Uprawnienia Bluetooth → Dostęp do powiadomień → Wyszukaj wyświetlacz.
+4. Kliknij „Wyślij test”.
+
+Jeśli Android blokuje dostęp do powiadomień („ustawienie ograniczone”): Ustawienia → Aplikacje → LED Powiadomienia → menu ⋮ → „Zezwalaj na ustawienia z ograniczeniami”.
+
+## Ustawienia
+- wybór aplikacji (nic nie zaznaczone = wszystkie),
+- ukrywanie treści (wtedy widać tylko nadawcę),
+- jasność, czas wyświetlania, prędkość przewijania, wielkość tekstu.
+
+Protokół odtworzony na podstawie otwartego projektu pypixelcolor (github.com/lucagoc/pypixelcolor).

@@ -1,0 +1,361 @@
+package pl.dawid.ledpowiadomienia;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+import java.util.Calendar;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Połączenie BLE z wyświetlaczem. Wszystkie operacje idą po kolei w jednym wątku,
+ * bo Android pozwala na tylko jedną operację GATT naraz.
+ */
+@SuppressLint("MissingPermission")
+@SuppressWarnings("deprecation")
+public final class LedClient {
+
+    private static final UUID WRITE = UUID.fromString(IPixelProtocol.WRITE_UUID);
+    private static final UUID NOTIFY = UUID.fromString(IPixelProtocol.NOTIFY_UUID);
+    private static final UUID CCCD = UUID.fromString(IPixelProtocol.CCCD_UUID);
+    /** Po tylu sekundach bez pracy rozłączamy się, żeby oficjalna aplikacja też mogła się połączyć. */
+    private static final int IDLE_DISCONNECT_S = 20;
+
+    private static LedClient instance;
+
+    public static synchronized LedClient get(Context ctx) {
+        if (instance == null) instance = new LedClient(ctx.getApplicationContext());
+        return instance;
+    }
+
+    private final Context ctx;
+    private final Prefs prefs;
+    private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1);
+    private ScheduledFuture<?> idleTask;
+
+    private BluetoothGatt gatt;
+    private BluetoothGattCharacteristic writeChar;
+    private volatile boolean connected;
+    private volatile int mtu = 23;
+    private volatile CountDownLatch connLatch, discLatch, mtuLatch, descLatch, writeLatch, notifyLatch;
+    private volatile boolean lastOpOk;
+
+    private LedClient(Context ctx) {
+        this.ctx = ctx;
+        this.prefs = new Prefs(ctx);
+        // anulowany licznik bezczynności nie może zostawać w kolejce (sprawdzamy, czy kolejka jest pusta)
+        worker.setRemoveOnCancelPolicy(true);
+    }
+
+    // ---------------------------------------------------------------- API
+
+    /** Pokazuje powiadomienie: etykieta w kolorze aplikacji + treść na biało. */
+    public void showMessage(String label, int labelColor, String body) {
+        if (worker.getQueue().size() > 4) {
+            AppLog.i("Za dużo powiadomień w kolejce, pomijam: " + label);
+            return;
+        }
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                TextRenderer.Chunks ch = TextRenderer.render(
+                        new String[]{label, body},
+                        new int[]{labelColor, 0xFFFFFF},
+                        prefs.textSize());
+                List<byte[]> windows = IPixelProtocol.textWindows(ch.rows, ch.colors,
+                        IPixelProtocol.ANIM_SCROLL_LEFT, prefs.speed(), labelColor, 0);
+                if (!ensureConnected()) return;
+                boolean ok = true;
+                for (byte[] w : windows) ok &= sendMessage(w, true);
+                AppLog.i((ok ? "Wysłano: " : "Wysłano (bez potwierdzenia): ") + label + " " + shorten(body));
+                Thread.sleep(prefs.duration() * 1000L);
+                if (prefs.clockAfter() && worker.getQueue().isEmpty()) {
+                    sendMessage(clockCommand(), true);
+                }
+            } catch (InterruptedException ignored) {
+            } catch (Exception e) {
+                AppLog.i("Błąd: " + e);
+                closeGatt();
+            } finally {
+                scheduleIdle();
+            }
+        });
+    }
+
+    public void applyBrightness() {
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                if (ensureConnected()) {
+                    sendMessage(IPixelProtocol.brightness(prefs.brightness()), true);
+                    AppLog.i("Jasność: " + prefs.brightness() + "%");
+                }
+            } catch (InterruptedException ignored) {
+            }
+            scheduleIdle();
+        });
+    }
+
+    public void showClock() {
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                if (ensureConnected()) sendMessage(clockCommand(), true);
+            } catch (InterruptedException ignored) {
+            }
+            scheduleIdle();
+        });
+    }
+
+    public void disconnectNow() {
+        worker.execute(this::closeGatt);
+    }
+
+    // ---------------------------------------------------------------- BLE
+
+    private boolean hasConnectPermission() {
+        return Build.VERSION.SDK_INT < 31 || ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean ensureConnected() throws InterruptedException {
+        if (connected && gatt != null && writeChar != null) return true;
+        closeGatt();
+
+        String mac = prefs.mac();
+        if (mac.isEmpty()) {
+            AppLog.i("Nie wybrano wyświetlacza – użyj „Wyszukaj wyświetlacz”.");
+            return false;
+        }
+        if (!hasConnectPermission()) {
+            AppLog.i("Brak uprawnienia Bluetooth – nadaj je w aplikacji.");
+            return false;
+        }
+        BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            AppLog.i("Bluetooth jest wyłączony.");
+            return false;
+        }
+
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            AppLog.i("Łączenie z " + mac + (attempt > 1 ? " (ponownie)" : "") + "…");
+            BluetoothDevice dev = adapter.getRemoteDevice(mac);
+            connLatch = new CountDownLatch(1);
+            gatt = dev.connectGatt(ctx, false, callback, BluetoothDevice.TRANSPORT_LE);
+            if (gatt != null && connLatch.await(12, TimeUnit.SECONDS) && connected) {
+                if (setupGatt()) {
+                    AppLog.i("Połączono (MTU " + mtu + ").");
+                    return true;
+                }
+            }
+            closeGatt();
+            Thread.sleep(800);
+        }
+        AppLog.i("Nie udało się połączyć. Zamknij aplikację iPixel Color i sprawdź, czy ekran jest włączony.");
+        return false;
+    }
+
+    private boolean setupGatt() throws InterruptedException {
+        discLatch = new CountDownLatch(1);
+        if (!gatt.discoverServices() || !discLatch.await(10, TimeUnit.SECONDS)) return false;
+
+        BluetoothGattCharacteristic notifyChar = null;
+        writeChar = null;
+        for (BluetoothGattService s : gatt.getServices()) {
+            BluetoothGattCharacteristic w = s.getCharacteristic(WRITE);
+            BluetoothGattCharacteristic n = s.getCharacteristic(NOTIFY);
+            if (w != null) writeChar = w;
+            if (n != null) notifyChar = n;
+        }
+        if (writeChar == null) {
+            AppLog.i("To urządzenie nie wygląda na ekran iPixel (brak charakterystyki fa02).");
+            return false;
+        }
+
+        mtuLatch = new CountDownLatch(1);
+        if (gatt.requestMtu(247)) mtuLatch.await(5, TimeUnit.SECONDS);
+
+        if (notifyChar != null) {
+            gatt.setCharacteristicNotification(notifyChar, true);
+            BluetoothGattDescriptor d = notifyChar.getDescriptor(CCCD);
+            if (d != null) {
+                descLatch = new CountDownLatch(1);
+                boolean started;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    started = gatt.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                            == BluetoothGatt.GATT_SUCCESS;
+                } else {
+                    d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    started = gatt.writeDescriptor(d);
+                }
+                if (started) descLatch.await(5, TimeUnit.SECONDS);
+            }
+        }
+
+        // Przywitanie: odczyt informacji o urządzeniu + ustawienie godziny.
+        Calendar c = Calendar.getInstance();
+        sendMessage(IPixelProtocol.deviceInfo(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE),
+                c.get(Calendar.SECOND)), true);
+        sendMessage(IPixelProtocol.brightness(prefs.brightness()), true);
+        return true;
+    }
+
+    /** Wysyła jedną wiadomość w paczkach po (MTU-3) bajtów i opcjonalnie czeka na odpowiedź ekranu. */
+    private boolean sendMessage(byte[] msg, boolean waitAck) {
+        if (gatt == null || writeChar == null) return false;
+        try {
+            notifyLatch = new CountDownLatch(1);
+            int chunk = Math.max(20, Math.min(244, mtu - 3));
+            for (int pos = 0; pos < msg.length; pos += chunk) {
+                int len = Math.min(chunk, msg.length - pos);
+                byte[] part = new byte[len];
+                System.arraycopy(msg, pos, part, 0, len);
+                if (!writeChunk(part)) {
+                    AppLog.i("Zapis BLE nie powiódł się.");
+                    connected = false;
+                    return false;
+                }
+            }
+            if (waitAck) return notifyLatch.await(6, TimeUnit.SECONDS);
+            return true;
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
+    private boolean writeChunk(byte[] part) throws InterruptedException {
+        for (int tries = 0; tries < 3; tries++) {
+            writeLatch = new CountDownLatch(1);
+            lastOpOk = false;
+            boolean started;
+            if (Build.VERSION.SDK_INT >= 33) {
+                started = gatt.writeCharacteristic(writeChar, part,
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS;
+            } else {
+                writeChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                writeChar.setValue(part);
+                started = gatt.writeCharacteristic(writeChar);
+            }
+            if (started && writeLatch.await(3, TimeUnit.SECONDS) && lastOpOk) return true;
+            Thread.sleep(50);
+        }
+        return false;
+    }
+
+    private void closeGatt() {
+        connected = false;
+        writeChar = null;
+        if (gatt != null) {
+            try {
+                gatt.disconnect();
+                gatt.close();
+            } catch (Exception ignored) {
+            }
+            gatt = null;
+        }
+    }
+
+    private void cancelIdle() {
+        if (idleTask != null) idleTask.cancel(false);
+    }
+
+    private void scheduleIdle() {
+        cancelIdle();
+        idleTask = worker.schedule(() -> {
+            if (gatt != null) {
+                closeGatt();
+                AppLog.i("Rozłączono (bezczynność).");
+            }
+        }, IDLE_DISCONNECT_S, TimeUnit.SECONDS);
+    }
+
+    private static byte[] clockCommand() {
+        Calendar c = Calendar.getInstance();
+        int dow = c.get(Calendar.DAY_OF_WEEK); // 1 = niedziela
+        int dowMon = dow == Calendar.SUNDAY ? 7 : dow - 1;
+        return IPixelProtocol.clockMode(1, true, true, c.get(Calendar.YEAR),
+                c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH), dowMon);
+    }
+
+    private static String shorten(String s) {
+        if (s == null) return "";
+        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
+    }
+
+    private static void countDown(CountDownLatch l) {
+        if (l != null) l.countDown();
+    }
+
+    private final BluetoothGattCallback callback = new BluetoothGattCallback() {
+        @Override
+        public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                connected = true;
+                countDown(connLatch);
+            } else {
+                connected = false;
+                countDown(connLatch);
+                countDown(discLatch);
+                countDown(mtuLatch);
+                countDown(descLatch);
+                countDown(writeLatch);
+            }
+        }
+
+        @Override
+        public void onServicesDiscovered(BluetoothGatt g, int status) {
+            countDown(discLatch);
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt g, int newMtu, int status) {
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu;
+            countDown(mtuLatch);
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
+            countDown(descLatch);
+        }
+
+        @Override
+        public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+            lastOpOk = status == BluetoothGatt.GATT_SUCCESS;
+            countDown(writeLatch);
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+            // Android 12 i starsze
+            if (Build.VERSION.SDK_INT < 33) handleNotify(c.getValue());
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] value) {
+            // Android 13+
+            handleNotify(value);
+        }
+    };
+
+    private void handleNotify(byte[] value) {
+        // Każda odpowiedź ekranu kończy oczekiwanie (ACK okna albo odpowiedź na komendę).
+        if (value != null && value.length > 0) countDown(notifyLatch);
+    }
+}
