@@ -59,6 +59,8 @@ public final class LedClient {
     private LedClient(Context ctx) {
         this.ctx = ctx;
         this.prefs = new Prefs(ctx);
+        this.screenW = prefs.screenW();
+        this.screenH = prefs.screenH();
         // anulowany licznik bezczynności nie może zostawać w kolejce (sprawdzamy, czy kolejka jest pusta)
         worker.setRemoveOnCancelPolicy(true);
     }
@@ -123,9 +125,10 @@ public final class LedClient {
         worker.execute(() -> {
             cancelIdle();
             try {
-                byte[] png = PngEncoder.encodeRgb(rgb32x32, 32, 32);
+                setPreview(rgb32x32, previewNext != null ? previewNext : "Obrazek");
+                previewNext = null;
                 if (ensureConnected()) {
-                    for (byte[] w : IPixelProtocol.imageWindows(png, 0)) sendMessage(w, true);
+                    for (byte[] w : IPixelProtocol.imageWindows(png(rgb32x32), 0)) sendMessage(w, true);
                 }
             } catch (Exception e) {
                 AppLog.i("Błąd obrazka: " + e);
@@ -135,6 +138,8 @@ public final class LedClient {
         });
     }
 
+    private int rhythmCount;
+
     /** Klatka wizualizera – wysyłana bez czekania; gdy ekran jest zajęty, klatka przepada. */
     public void sendRhythm(byte[] cmd) {
         if (System.currentTimeMillis() < busyUntil || !worker.getQueue().isEmpty()) return;
@@ -142,6 +147,7 @@ public final class LedClient {
             cancelIdle();
             try {
                 if (ensureConnected()) writeChunk(cmd, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE, 1);
+                if (++rhythmCount % 4 == 0) setPreview(Pixels.rhythmPreview(cmd), "Wizualizer (wbudowany styl)");
             } catch (Exception e) {
                 AppLog.i("Błąd wizualizera: " + e);
                 closeGatt();
@@ -160,8 +166,8 @@ public final class LedClient {
             cancelIdle();
             try {
                 if (ensureConnected()) {
-                    byte[] png = PngEncoder.encodeRgb(rgb32x32, 32, 32);
-                    for (byte[] w : IPixelProtocol.imageWindows(png, 0)) sendMessage(w, true, 1500);
+                    setPreview(rgb32x32, "Wizualizer");
+                    for (byte[] w : IPixelProtocol.imageWindows(png(rgb32x32), 0)) sendMessage(w, true, 600);
                     framesSent++;
                     long now = System.currentTimeMillis();
                     if (framesSince == 0) framesSince = now;
@@ -190,15 +196,21 @@ public final class LedClient {
     public void releaseHold() {
         hold = false;
         heldWindows = null;
+        fireState();
     }
 
+    /** Etykieta podglądu dla najbliższego obrazka (np. "Pogoda"). */
+    public volatile String previewNext;
+
     /** Zdjęcie 32x32 zostaje na ekranie, aż wrócisz do tablicy. */
-    public void holdPhoto(int[] rgb32x32) {
-        holdWindows(IPixelProtocol.imageWindows(PngEncoder.encodeRgb(rgb32x32, 32, 32), 0), "Zdjęcie");
+    public void holdPhoto(int[] rgb, int w, int h) {
+        setPreview(Pixels.fit(rgb, w, h, 32, 32), "Zdjęcie (przypięte)");
+        holdWindows(IPixelProtocol.imageWindows(PngEncoder.encodeRgb(rgb, w, h), 0), "Zdjęcie");
     }
 
     /** Animowany GIF 32x32 – ekran odtwarza go w pętli, aż wrócisz do tablicy. */
-    public void holdGif(byte[] gif) {
+    public void holdGif(byte[] gif, int[] firstFrame32) {
+        setPreview(firstFrame32, "Animacja z filmu (przypięta)");
         holdWindows(IPixelProtocol.gifWindows(gif, 0), "Animacja");
     }
 
@@ -228,6 +240,7 @@ public final class LedClient {
                 prefs.textSize());
         List<byte[]> windows = IPixelProtocol.textWindows(ch.rows, ch.colors,
                 IPixelProtocol.ANIM_SCROLL_LEFT, prefs.speed(), labelColor, 0);
+        setPreview(Pixels.textPreview(ch.rows, ch.colors), "Tekst: " + label + body);
         if (!ensureConnected()) return false;
         boolean ok = true;
         for (byte[] w : windows) ok &= sendMessage(w, true);
@@ -252,6 +265,7 @@ public final class LedClient {
     public void showClock() {
         worker.execute(() -> {
             cancelIdle();
+            setPreview(Pixels.clockPreview(), "Zegar");
             try {
                 if (ensureConnected()) sendMessage(clockCommand(), true);
             } catch (InterruptedException ignored) {
@@ -404,7 +418,9 @@ public final class LedClient {
     }
 
     private void closeGatt() {
+        boolean was = connected;
         connected = false;
+        if (was) fireState();
         writeChar = null;
         if (gatt != null) {
             try {
@@ -454,8 +470,10 @@ public final class LedClient {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 connected = true;
                 countDown(connLatch);
+                fireState();
             } else {
                 connected = false;
+                fireState();
                 countDown(connLatch);
                 countDown(discLatch);
                 countDown(mtuLatch);
@@ -500,7 +518,65 @@ public final class LedClient {
     };
 
     private void handleNotify(byte[] value) {
+        if (value == null || value.length == 0) return;
+        // odpowiedź na "informacje o urządzeniu": bajt 4 = typ ekranu (128..147)
+        if (value.length >= 5 && (value[4] & 0xFF) >= 128 && (value[4] & 0xFF) <= 147 && value[0] != 0x05) {
+            int[] wh = sizeForType(value[4] & 0xFF);
+            if (wh[0] != screenW || wh[1] != screenH) {
+                screenW = wh[0];
+                screenH = wh[1];
+                prefs.setScreenSize(screenW, screenH);
+            }
+            AppLog.i("Ekran zgłasza rozmiar " + screenW + "×" + screenH + ".");
+        }
         // Każda odpowiedź ekranu kończy oczekiwanie (ACK okna albo odpowiedź na komendę).
-        if (value != null && value.length > 0) countDown(notifyLatch);
+        countDown(notifyLatch);
+    }
+
+    private volatile int screenW = 32, screenH = 32;
+
+    public int screenW() { return screenW; }
+    public int screenH() { return screenH; }
+
+    private static int[] sizeForType(int t) {
+        int[] typeForByte = {0, 2, 4, 3, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+        int led = typeForByte[t - 128];
+        int[][] bySize = {{64, 64}, {96, 16}, {32, 32}, {64, 16}, {32, 16}, {64, 20}, {128, 32}, {144, 16},
+                {192, 16}, {48, 24}, {64, 32}, {96, 32}, {128, 32}, {96, 32}, {160, 32}, {192, 32},
+                {256, 32}, {320, 32}, {384, 32}, {448, 32}};
+        return bySize[led];
+    }
+
+    /** Dopasowuje obraz 32x32 do rzeczywistego rozmiaru ekranu (wyśrodkowany, bez zniekształceń). */
+    public int[] fit(int[] px32) {
+        return Pixels.fit(px32, 32, 32, screenW, screenH);
+    }
+
+    private byte[] png(int[] px32) {
+        return PngEncoder.encodeRgb(fit(px32), screenW, screenH);
+    }
+
+    // ------------------------------------------------------------ podgląd i stan dla aplikacji
+
+    public interface StateListener { void onState(); }
+
+    private volatile int[] previewPx;
+    private volatile String previewLabel = "—";
+    private volatile StateListener stateListener;
+
+    public void setStateListener(StateListener l) { stateListener = l; }
+    public int[] preview() { return previewPx; }
+    public String previewLabel() { return previewLabel; }
+    public boolean isConnected() { return connected && writeChar != null; }
+
+    void setPreview(int[] px, String label) {
+        previewPx = px;
+        previewLabel = label;
+        fireState();
+    }
+
+    void fireState() {
+        StateListener l = stateListener;
+        if (l != null) l.onState();
     }
 }

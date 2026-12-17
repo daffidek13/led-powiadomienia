@@ -151,11 +151,11 @@ public class VisualizerService extends Service {
     }
 
     private int[] peakLevels = new int[AudioBands.BANDS];
+    private final int[] peaks = new int[AudioBands.BANDS], peakHold = new int[AudioBands.BANDS];
 
     /** Styl wbudowany w ekran: rytm na górze i na dole, pusty środek (4. na liście). */
     private static final int HYBRID_STYLE = 3;
     private long nextInfoAt, infoUntil;
-    private int infoIndex;
 
     private void push(int[] levels) {
         Prefs prefs = new Prefs(this);
@@ -169,8 +169,14 @@ public class VisualizerService extends Service {
             lastSend = now;
             int[] l = peakLevels;
             peakLevels = new int[AudioBands.BANDS];
-            Double temp = prefs.showWeather() ? Dashboard.get(this).currentTemp() : null;
-            LedClient.get(this).sendFrame(EdgeFrame.render(l, timeNow(), temp, dateNow()));
+            for (int i = 0; i < l.length; i++) {
+                int h = Math.round(l[i] * EdgeFrame.BAR_MAX / 15f);
+                if (h >= peaks[i]) { peaks[i] = h; peakHold[i] = 3; }
+                else if (peakHold[i] > 0) peakHold[i]--;
+                else peaks[i] = Math.max(0, peaks[i] - 1);
+            }
+            WeatherService.Weather w = prefs.showWeather() ? Dashboard.get(this).weather() : null;
+            LedClient.get(this).sendFrame(EdgeFrame.render(l, peaks.clone(), timeNow(), w, dateNow()));
             return;
         }
 
@@ -193,13 +199,8 @@ public class VisualizerService extends Service {
 
     /** Wstawka: na zmianę zegar (z temperaturą i datą) i ekran pogody. */
     private int[] infoCard(Prefs prefs) {
-        Dashboard d = Dashboard.get(this);
-        WeatherService.Weather w = prefs.showWeather() ? d.weather() : null;
-        int card = infoIndex++ % 2;
-        if (card == 1 && w != null) {
-            return WeatherScreen.render(w.temp, w.max, w.min, w.code, w.day, w.rainPct);
-        }
-        return EdgeFrame.render(new int[AudioBands.BANDS], timeNow(), w == null ? null : w.temp, dateNow());
+        WeatherService.Weather w = prefs.showWeather() ? Dashboard.get(this).weather() : null;
+        return EdgeFrame.render(null, null, timeNow(), w, dateNow());
     }
 
     private static String timeNow() {

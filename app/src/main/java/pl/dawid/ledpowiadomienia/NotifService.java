@@ -38,7 +38,7 @@ public class NotifService extends NotificationListenerService {
 
     private void handle(StatusBarNotification sbn) {
         Prefs prefs = new Prefs(this);
-        if (!prefs.enabled()) return;
+        if (!prefs.enabled() || !prefs.notifications()) return;
 
         String pkg = sbn.getPackageName();
         Notification n = sbn.getNotification();

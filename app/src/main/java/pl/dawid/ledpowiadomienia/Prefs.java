@@ -84,12 +84,12 @@ public final class Prefs {
     public void setVizMode(int v) { sp.edit().putInt("vizMode", v).apply(); }
 
     /** Co ile sekund wstawka z informacjami (tryb 2). */
-    public int infoEvery() { return sp.getInt("infoEvery", 20); }
-    public void setInfoEvery(int v) { sp.edit().putInt("infoEvery", v).apply(); }
+    public int infoEvery() { return sp.getInt("infoEvery2", 30); }
+    public void setInfoEvery(int v) { sp.edit().putInt("infoEvery2", v).apply(); }
 
     /** Ile sekund trwa wstawka. */
-    public int infoDuration() { return sp.getInt("infoDur", 3); }
-    public void setInfoDuration(int v) { sp.edit().putInt("infoDur", v).apply(); }
+    public int infoDuration() { return sp.getInt("infoDur2", 4); }
+    public void setInfoDuration(int v) { sp.edit().putInt("infoDur2", v).apply(); }
 
     public boolean showHotShot() { return sp.getBoolean("hotshot", true); }
     public void setShowHotShot(boolean v) { sp.edit().putBoolean("hotshot", v).apply(); }
@@ -99,6 +99,14 @@ public final class Prefs {
 
     public int videoLength() { return sp.getInt("videoLength", 5); }
     public void setVideoLength(int v) { sp.edit().putInt("videoLength", v).apply(); }
+
+    public int screenW() { return sp.getInt("sw", 32); }
+    public int screenH() { return sp.getInt("sh", 32); }
+    public void setScreenSize(int w, int h) { sp.edit().putInt("sw", w).putInt("sh", h).apply(); }
+
+    /** Powiadomienia na ekranie (osobno od tablicy). */
+    public boolean notifications() { return sp.getBoolean("notif", true); }
+    public void setNotifications(boolean v) { sp.edit().putBoolean("notif", v).apply(); }
 
     /** Pusty zbiór = wszystkie aplikacje. */
     public Set<String> allowedApps() {

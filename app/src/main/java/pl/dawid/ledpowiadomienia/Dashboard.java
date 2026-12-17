@@ -100,9 +100,11 @@ public final class Dashboard {
             switch (next) {
                 case WEATHER:
                     WeatherService.Weather w = weather;
+                    led.previewNext = "Pogoda";
                     led.showImage(WeatherScreen.render(w.temp, w.max, w.min, w.code, w.day, w.rainPct));
                     break;
                 case HOT_IMG:
+                    led.previewNext = "Gorący Strzał";
                     led.showImage(hs.thumb);
                     break;
                 case HOT_TEXT:
@@ -154,6 +156,11 @@ public final class Dashboard {
             }
             hotShot = h;
         });
+    }
+
+    /** Ostatnia pobrana pogoda (bez odświeżania). */
+    public WeatherService.Weather weatherCached() {
+        return weather;
     }
 
     public WeatherService.Weather weather() {

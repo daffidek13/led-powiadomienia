@@ -1,59 +1,62 @@
 package pl.dawid.ledpowiadomienia;
 
 /**
- * Klatka "wizualizera na ramce": słupki muzyki wzdłuż krawędzi, w środku godzina,
- * temperatura i data. Czysta Java – rysowane w telefonie i wysyłane jako obrazek.
+ * Ekran "muzyka + informacje": u góry godzina, w środku ikonka pogody i temperatura,
+ * na dole 11 słupków muzyki (zielony → żółty → czerwony) z opadającymi szczytami.
+ * Bez słupków służy też jako karta informacyjna. Czysta Java.
  */
 public final class EdgeFrame {
     private EdgeFrame() {}
 
+    public static final int BAR_MAX = 7;
+
     /**
-     * @param levels 11 poziomów 0..15
-     * @param time   np. "14:32"
-     * @param temp   temperatura albo null
-     * @param date   np. "17.12"
+     * @param levels  11 poziomów 0..15 albo null (karta bez muzyki)
+     * @param peaks   wysokości szczytów 0..BAR_MAX albo null
+     * @param time    np. "14:32"
+     * @param w       pogoda albo null
+     * @param date    np. "17.12" (pokazywana, gdy nie ma pogody lub słupków)
      */
-    public static int[] render(int[] levels, String time, Double temp, String date) {
+    public static int[] render(int[] levels, int[] peaks, String time, WeatherService.Weather w, String date) {
         int[] px = new int[32 * 32];
 
-        // dół: 11 słupków, do 4 px wysokości; góra: lustrzane odbicie, słabsze
-        for (int b = 0; b < 11; b++) {
-            int x0 = Math.round(b * 32f / 11), x1 = Math.round((b + 1) * 32f / 11) - 1;
-            int h = Math.round(levels[b] * 4f / 15);
-            int color = hue(b / 11f);
-            for (int x = x0; x < x1 || (x == x0 && x1 <= x0); x++) {
-                for (int k = 0; k < h; k++) {
-                    set(px, x, 31 - k, color);
-                    if (k < h - 1) set(px, 31 - x, k, dim(color, 0.6f)); // góra (odwrócona kolejność)
+        if (time != null) WeatherScreen.drawText(px, time, center(time), 2, 1, 0xFFFFFF);
+
+        if (w != null) {
+            int[] icon = new int[32 * 32];
+            WeatherScreen.drawIcon(icon, w.code, w.day);
+            // ikonka 16x16 przesunięta w dół, pod godzinę
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++) {
+                    int c = icon[y * 32 + x];
+                    if (c != 0) set(px, x + 1, y + 8, c);
                 }
-            }
-        }
-
-        // boki: bas po lewej, wysokie tony po prawej – rosną od dołu
-        int bass = Math.max(levels[0], levels[1]);
-        int treble = Math.max(levels[8], Math.max(levels[9], levels[10]));
-        int lh = Math.round(bass * 24f / 15), rh = Math.round(treble * 24f / 15);
-        for (int k = 0; k < lh; k++) {
-            set(px, 0, 27 - k, hue(0.0f + k / 80f));
-            if (bass >= 12) set(px, 1, 27 - k, dim(hue(k / 80f), 0.5f));
-        }
-        for (int k = 0; k < rh; k++) {
-            set(px, 31, 27 - k, hue(0.75f - k / 80f));
-            if (treble >= 12) set(px, 30, 27 - k, dim(hue(0.75f - k / 80f), 0.5f));
-        }
-
-        // środek
-        if (time != null) {
-            WeatherScreen.drawText(px, time, center(time), 8, 1, 0xFFFFFF);
-        }
-        if (temp != null) {
-            long t = Math.round(temp);
+            long t = Math.round(w.temp);
             String s = t + "°";
             int c = t <= 0 ? 0x7FD8FF : (t >= 25 ? 0xFF7A00 : 0xFFC800);
-            WeatherScreen.drawText(px, s, center(s), 15, 1, c);
+            WeatherScreen.drawText(px, s, 18 + (13 - WeatherScreen.textWidth(s, 1)) / 2, 12, 1, c);
+            if (levels == null && date != null) {
+                WeatherScreen.drawText(px, date, center(date), 25, 1, 0x707070);
+            }
+        } else if (date != null) {
+            WeatherScreen.drawText(px, date, center(date), levels == null ? 12 : 12, 1, 0x707070);
         }
-        if (date != null) {
-            WeatherScreen.drawText(px, date, center(date), 21, 1, 0x707070);
+
+        if (levels != null) {
+            for (int b = 0; b < 11; b++) {
+                int x = b * 3;
+                int h = Math.round(levels[b] * BAR_MAX / 15f);
+                for (int k = 0; k < h; k++) {
+                    int c = heat(k / (float) (BAR_MAX - 1));
+                    set(px, x, 31 - k, c);
+                    set(px, x + 1, 31 - k, c);
+                }
+                if (peaks != null && peaks[b] > 0) {
+                    int y = 31 - Math.min(BAR_MAX, peaks[b]);
+                    set(px, x, y, 0xC8C8C8);
+                    set(px, x + 1, y, 0xC8C8C8);
+                }
+            }
         }
         return px;
     }
@@ -62,20 +65,12 @@ public final class EdgeFrame {
         return (32 - WeatherScreen.textWidth(s, 1)) / 2;
     }
 
-    /** Kolor z koła barw (0..1), pełne nasycenie. */
-    static int hue(float h) {
-        h = h - (float) Math.floor(h);
-        float r = Math.abs(h * 6 - 3) - 1, g = 2 - Math.abs(h * 6 - 2), b = 2 - Math.abs(h * 6 - 4);
-        return (clamp(r) << 16) | (clamp(g) << 8) | clamp(b);
-    }
-
-    private static int clamp(float v) {
-        return Math.round(Math.max(0, Math.min(1, v)) * 255);
-    }
-
-    private static int dim(int c, float f) {
-        int r = Math.round(((c >> 16) & 255) * f), g = Math.round(((c >> 8) & 255) * f), b = Math.round((c & 255) * f);
-        return (r << 16) | (g << 8) | b;
+    /** 0 = zielony, 0.5 = żółty, 1 = czerwony. */
+    public static int heat(float t) {
+        t = Math.max(0, Math.min(1, t));
+        int r = t < 0.5f ? Math.round(510 * t) : 255;
+        int g = t < 0.5f ? 220 : Math.round(220 * (1 - t) * 2);
+        return (Math.min(255, r) << 16) | (Math.max(0, g) << 8) | 40;
     }
 
     private static void set(int[] px, int x, int y, int c) {

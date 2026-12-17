@@ -90,22 +90,33 @@ public final class HotShot {
 
     // ------------------------------------------------------------ pobieranie
 
-    private static final String JS =
+    /**
+     * Krok 1 (strona główna): szukamy napisu dokładnie „Gorący strzał” (poza menu),
+     * idziemy w górę do kontenera, który ma cenę i link do produktu.
+     */
+    private static final String JS_HOME =
             "(function(){"
-            + "var re=/gor[aą]cy\\s*strza[lł]/i;"
-            + "var all=document.querySelectorAll('div,section,article,a,li');var best=null;"
-            + "for(var i=0;i<all.length;i++){var t=all[i].innerText||'';"
-            + " if(re.test(t)&&/z[lł]/i.test(t)&&/\\d/.test(t)){if(!best||t.length<(best.innerText||'').length)best=all[i];}}"
-            + "if(!best)return JSON.stringify({error:'brak sekcji',title:document.title,"
-            + " body:(document.body?document.body.innerText.substring(0,200):'')});"
-            + "var e=best;for(var k=0;k<4;k++){var m=(e.innerText||'').match(/\\d[\\d\\s\\u00a0]*,\\d{2}\\s*z[lł]/gi)||[];"
-            + " if(m.length>=2||!e.parentElement)break;e=e.parentElement;}"
-            + "var img=e.querySelector('img');"
-            + "var src=null;if(img){var c=[img.currentSrc,img.src,img.getAttribute('data-src'),"
-            + " (img.getAttribute('srcset')||'').split(' ')[0]];"
-            + " for(var q=0;q<c.length;q++){if(c[q]&&c[q].indexOf('data:')!==0){src=c[q];break;}}}"
-            + "return JSON.stringify({text:e.innerText,img:src,alt:img?img.alt:null});"
+            + "var re=/^\\s*gor[aą]cy\\s*strza[lł]\\s*$/i,pr=/\\d[\\d\\s\\u00a0]*,\\d{2}\\s*z[lł]/gi;"
+            + "var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),n,heads=[];"
+            + "while(n=w.nextNode()){if(re.test(n.nodeValue))heads.push(n.parentElement);}"
+            + "var out=[];"
+            + "heads.forEach(function(h){"
+            + " if(h.closest('nav,header,footer,[role=navigation]'))return;"
+            + " var e=h;for(var k=0;k<10&&e;k++){var t=e.innerText||'';var p=(t.match(pr)||[]).length;"
+            + "  var a=e.querySelector('a[href*=\"/p/\"]');"
+            + "  if(p>=1&&a){var img=e.querySelector('img');"
+            + "   out.push({text:t.substring(0,800),href:a.href,alt:img?img.alt:null});break;}"
+            + "  e=e.parentElement;}"
+            + "});"
+            + "return JSON.stringify({heads:heads.length,found:out,title:document.title});"
             + "})()";
+
+    /** Krok 2 (strona produktu): nazwa i zdjęcie z metadanych strony. */
+    private static final String JS_PRODUCT =
+            "(function(){function m(p){var e=document.querySelector('meta[property=\"'+p+'\"]');return e?e.content:null;}"
+            + "var h1=document.querySelector('h1');"
+            + "return JSON.stringify({h1:h1?h1.innerText:null,ogTitle:m('og:title'),ogImage:m('og:image'),"
+            + " price:m('product:price:amount')});})()";
 
     /** Musi być wywołane w wątku głównym. Wynik (albo null) trafia do callbacku w wątku głównym. */
     @SuppressLint("SetJavaScriptEnabled")
@@ -113,59 +124,126 @@ public final class HotShot {
         final Handler main = new Handler(Looper.getMainLooper());
         final WebView wv = new WebView(ctx.getApplicationContext());
         final boolean[] finished = {false};
+        final int[] step = {0};
+        final HotShot[] result = {null};
         wv.getSettings().setJavaScriptEnabled(true);
         wv.getSettings().setDomStorageEnabled(true);
 
-        final Runnable fail = () -> {
+        final Runnable finish = () -> {
             if (finished[0]) return;
             finished[0] = true;
-            AppLog.i("Gorący Strzał: strona nie odpowiedziała.");
             wv.destroy();
-            cb.done(null);
+            HotShot h = result[0];
+            if (h == null) {
+                cb.done(null);
+                return;
+            }
+            new Thread(() -> {
+                h.thumb = downloadThumb(h.imageUrl);
+                main.post(() -> cb.done(h));
+            }).start();
         };
-        main.postDelayed(fail, 45_000);
+        final Runnable timeout = () -> {
+            if (!finished[0]) AppLog.i("Gorący Strzał: strona nie odpowiedziała na czas.");
+            finish.run();
+        };
+        main.postDelayed(timeout, 60_000);
 
         wv.setWebViewClient(new WebViewClient() {
-            boolean scheduled;
+            int handledStep = -1;
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (scheduled) return;
-                scheduled = true;
-                // dajemy stronie chwilę na doczytanie promocji
-                main.postDelayed(() -> view.evaluateJavascript(JS, value -> {
-                    if (finished[0]) return;
-                    finished[0] = true;
-                    main.removeCallbacks(fail);
-                    wv.destroy();
-                    HotShot h = parse(value);
-                    if (h == null) {
-                        cb.done(null);
-                        return;
-                    }
-                    new Thread(() -> {
-                        h.thumb = downloadThumb(h.imageUrl);
-                        main.post(() -> cb.done(h));
-                    }).start();
-                }), 6000);
+                if (finished[0] || handledStep == step[0]) return;
+                handledStep = step[0];
+                if (step[0] == 0) {
+                    main.postDelayed(() -> view.evaluateJavascript(JS_HOME, value -> {
+                        HotShot h = parseHome(value);
+                        if (h == null) {
+                            main.removeCallbacks(timeout);
+                            finish.run();
+                            return;
+                        }
+                        result[0] = h;
+                        if (h.productUrl != null) {
+                            step[0] = 1;
+                            view.loadUrl(h.productUrl);
+                        } else {
+                            main.removeCallbacks(timeout);
+                            finish.run();
+                        }
+                    }), 6000);
+                } else {
+                    main.postDelayed(() -> view.evaluateJavascript(JS_PRODUCT, value -> {
+                        applyProduct(result[0], value);
+                        main.removeCallbacks(timeout);
+                        finish.run();
+                    }), 3000);
+                }
             }
         });
         wv.loadUrl("https://www.x-kom.pl/");
     }
 
+    public String productUrl;
+
+    static HotShot parseHome(String jsResult) {
+        try {
+            JSONObject j = unwrap(jsResult);
+            org.json.JSONArray found = j.optJSONArray("found");
+            if (found == null || found.length() == 0) {
+                AppLog.i("Gorący Strzał: nie znalazłem sekcji (nagłówków: " + j.optInt("heads")
+                        + ", strona: " + j.optString("title") + ").");
+                return null;
+            }
+            JSONObject f = found.getJSONObject(0);
+            String text = f.optString("text", "");
+            AppLog.i("Gorący Strzał – tekst sekcji: " + shorten(text));
+            HotShot h = parseText(text, f.optString("alt", ""));
+            if (h == null) return null;
+            String href = f.optString("href", "");
+            h.productUrl = href.isEmpty() || href.equals("null") ? null : href;
+            return h;
+        } catch (Exception e) {
+            AppLog.i("Gorący Strzał: błąd odczytu " + e.getMessage());
+            return null;
+        }
+    }
+
+    static void applyProduct(HotShot h, String jsResult) {
+        if (h == null) return;
+        try {
+            JSONObject j = unwrap(jsResult);
+            String name = j.optString("h1", "");
+            if (name.isEmpty() || name.equals("null")) name = j.optString("ogTitle", "");
+            if (!name.isEmpty() && !name.equals("null")) {
+                name = name.replaceAll("\\s*[-|–]\\s*(Sklep )?x-kom.*$", "").trim();
+                h.name = name.length() > 70 ? name.substring(0, 70) + "…" : name;
+            }
+            try {
+                double p = Double.parseDouble(j.optString("price", "x").replace(',', '.'));
+                if (p > 0 && (h.oldPrice == 0 || p < h.oldPrice)) h.price = p;
+            } catch (NumberFormatException ignored) {
+            }
+            String img = j.optString("ogImage", "");
+            if (!img.isEmpty() && !img.equals("null")) h.imageUrl = img;
+            AppLog.i("Gorący Strzał: " + h.name + " – " + Math.round(h.price) + " zł");
+        } catch (Exception e) {
+            AppLog.i("Gorący Strzał: strona produktu nieczytelna (" + e.getMessage() + ")");
+        }
+    }
+
+    private static JSONObject unwrap(String jsResult) throws Exception {
+        // evaluateJavascript zwraca napis w cudzysłowie – najpierw go odpakowujemy
+        Object o = new JSONTokener(jsResult).nextValue();
+        return new JSONObject(o instanceof String ? (String) o : String.valueOf(o));
+    }
+
     private static final Pattern PRICE = Pattern.compile("(\\d[\\d \\u00a0]*,\\d{2})\\s*z[lł]", Pattern.CASE_INSENSITIVE);
     private static final Pattern LEFT = Pattern.compile("(?:pozosta\\w*|zosta\\w*)\\D{0,15}(\\d+)", Pattern.CASE_INSENSITIVE);
 
-    static HotShot parse(String jsResult) {
+    static HotShot parseText(String text, String alt) {
         try {
-            // evaluateJavascript zwraca napis w cudzysłowie – najpierw go odpakowujemy
-            Object o = new JSONTokener(jsResult).nextValue();
-            JSONObject j = new JSONObject(o instanceof String ? (String) o : String.valueOf(o));
-            if (j.has("error")) {
-                AppLog.i("Gorący Strzał: " + j.optString("error") + " (tytuł: " + j.optString("title") + ")");
-                return null;
-            }
-            String text = j.optString("text", "");
             HotShot h = new HotShot();
 
             Matcher m = PRICE.matcher(text);
@@ -188,7 +266,6 @@ public final class HotShot {
             Matcher l = LEFT.matcher(text);
             if (l.find()) h.left = Integer.parseInt(l.group(1));
 
-            String alt = j.optString("alt", "");
             if (alt != null && alt.length() >= 6 && !alt.equals("null")) {
                 h.name = alt.trim();
             } else {
@@ -201,10 +278,7 @@ public final class HotShot {
                 h.name = bestLine.isEmpty() ? "Gorący Strzał" : bestLine;
             }
             if (h.name.length() > 70) h.name = h.name.substring(0, 70) + "…";
-            String img = j.optString("img", null);
-            h.imageUrl = (img == null || img.equals("null") || img.isEmpty()) ? null : img;
             h.fetchedAt = System.currentTimeMillis();
-            AppLog.i("Gorący Strzał: " + h.name + " – " + Math.round(h.price) + " zł");
             return h;
         } catch (Exception e) {
             AppLog.i("Gorący Strzał: błąd odczytu " + e.getMessage());
