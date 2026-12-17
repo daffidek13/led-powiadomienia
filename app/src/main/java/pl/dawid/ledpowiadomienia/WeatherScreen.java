@@ -14,7 +14,7 @@ public final class WeatherScreen {
 
     // ---------------------------------------------------------------- czcionka 3x5
 
-    private static final String GLYPHS = "0123456789-°% ";
+    private static final String GLYPHS = "0123456789-°% :.";
     private static final String[][] FONT = {
             {"###", "#.#", "#.#", "#.#", "###"}, // 0
             {".#.", "##.", ".#.", ".#.", "###"}, // 1
@@ -30,6 +30,8 @@ public final class WeatherScreen {
             {"##.", "##.", "...", "...", "..."}, // °
             {"#.#", "..#", ".#.", "#..", "#.#"}, // %
             {"...", "...", "...", "...", "..."}, // spacja
+            {"...", "#..", "...", "#..", "..."}, // :
+            {"...", "...", "...", "...", "#.."}, // .
     };
 
     /** Szerokość tekstu w pikselach dla danej skali. */
@@ -40,7 +42,9 @@ public final class WeatherScreen {
     }
 
     private static int glyphWidth(char c) {
-        return c == '°' ? 2 : 3;
+        if (c == '°') return 2;
+        if (c == ':' || c == '.') return 1;
+        return 3;
     }
 
     public static void drawText(int[] px, String s, int x, int y, int scale, int color) {
@@ -113,7 +117,7 @@ public final class WeatherScreen {
     };
 
     /** Kod pogody WMO (Open-Meteo) → rysunek ikony 16x16 w lewym górnym rogu. */
-    static void drawIcon(int[] px, int code, boolean day) {
+    public static void drawIcon(int[] px, int code, boolean day) {
         if (code == 0) {
             if (day) drawPattern(px, SUN, 0, 1, YELLOW);
             else drawPattern(px, MOON_ICON, 1, 2, MOON);

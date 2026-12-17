@@ -76,6 +76,13 @@ public final class Prefs {
     public boolean vizMic() { return sp.getBoolean("vizMic", false); }
     public void setVizMic(boolean v) { sp.edit().putBoolean("vizMic", v).apply(); }
 
+    /** Wizualizer na ramce (rysowany w telefonie) zamiast pełnoekranowego. */
+    public boolean vizEdge() { return sp.getBoolean("vizEdge", true); }
+    public void setVizEdge(boolean v) { sp.edit().putBoolean("vizEdge", v).apply(); }
+
+    public boolean showHotShot() { return sp.getBoolean("hotshot", true); }
+    public void setShowHotShot(boolean v) { sp.edit().putBoolean("hotshot", v).apply(); }
+
     public int videoStart() { return sp.getInt("videoStart", 0); }
     public void setVideoStart(int v) { sp.edit().putInt("videoStart", v).apply(); }
 

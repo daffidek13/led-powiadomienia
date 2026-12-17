@@ -150,6 +150,36 @@ public final class LedClient {
         });
     }
 
+    private int framesSent;
+    private long framesSince;
+
+    /** Klatka wizualizera na ramce (obrazek). Gdy ekran jest zajęty – klatka przepada. */
+    public void sendFrame(int[] rgb32x32) {
+        if (System.currentTimeMillis() < busyUntil || !worker.getQueue().isEmpty()) return;
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                if (ensureConnected()) {
+                    byte[] png = PngEncoder.encodeRgb(rgb32x32, 32, 32);
+                    for (byte[] w : IPixelProtocol.imageWindows(png, 0)) sendMessage(w, true, 1500);
+                    framesSent++;
+                    long now = System.currentTimeMillis();
+                    if (framesSince == 0) framesSince = now;
+                    if (now - framesSince >= 10_000) {
+                        AppLog.i(String.format(java.util.Locale.US, "Ramka: %.1f klatek/s",
+                                framesSent * 1000.0 / (now - framesSince)));
+                        framesSent = 0;
+                        framesSince = now;
+                    }
+                }
+            } catch (Exception e) {
+                AppLog.i("Błąd klatki: " + e);
+                closeGatt();
+            }
+            scheduleIdle();
+        });
+    }
+
     // ---- zdjęcie / animacja "przypięte" do ekranu (tablica wtedy czeka)
 
     private volatile boolean hold;
@@ -326,6 +356,10 @@ public final class LedClient {
 
     /** Wysyła jedną wiadomość w paczkach po (MTU-3) bajtów i opcjonalnie czeka na odpowiedź ekranu. */
     private boolean sendMessage(byte[] msg, boolean waitAck) {
+        return sendMessage(msg, waitAck, 6000);
+    }
+
+    private boolean sendMessage(byte[] msg, boolean waitAck, long ackTimeoutMs) {
         if (gatt == null || writeChar == null) return false;
         try {
             notifyLatch = new CountDownLatch(1);
@@ -340,7 +374,7 @@ public final class LedClient {
                     return false;
                 }
             }
-            if (waitAck) return notifyLatch.await(6, TimeUnit.SECONDS);
+            if (waitAck) return notifyLatch.await(ackTimeoutMs, TimeUnit.MILLISECONDS);
             return true;
         } catch (InterruptedException e) {
             return false;

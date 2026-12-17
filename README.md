@@ -24,8 +24,13 @@ Gdy nie ma powiadomień, ekran sam zmienia się co kilkanaście sekund:
 
 Miasto ustawiasz w aplikacji (domyślnie Częstochowa).
 
+## Gorący Strzał x-kom
+W tablicy pojawia się miniaturka produktu i przewijany tekst: nazwa, cena, rabat, ile zostało sztuk i do której trwa promocja.
+Strona x-kom.pl jest sprawdzana tylko po 10:00 i 22:00 (ukryta przeglądarka w telefonie). Jeśli odczyt się nie uda, w dzienniku pojawi się fragment tekstu strony – wystarczy go wkleić do Claude'a.
+
 ## Muzyka, zdjęcia, filmy
-- **Wizualizer muzyki** – 11 słupków w rytm tego, co gra w telefonie (albo z mikrofonu), 5 wbudowanych stylów ekranu.
+- **Wizualizer na ramce** (domyślnie) – słupki muzyki na krawędziach, w środku godzina, temperatura i data. Rysowany w telefonie, więc wolniejszy (kilka klatek/s – licznik w dzienniku).
+- **Wizualizer pełnoekranowy** – 11 słupków w rytm tego, co gra w telefonie (albo z mikrofonu), 5 wbudowanych stylów ekranu.
 - **Zdjęcie z galerii** – kadrowane do kwadratu i zmniejszane do 32×32.
 - **Fragment filmu** – 2–10 s przerobione na animowany GIF 32×32, który ekran odtwarza w pętli.
 - Zdjęcie/animacja zostaje na ekranie (powiadomienia wskakują na chwilę), aż klikniesz „Wróć do tablicy”.

@@ -15,7 +15,7 @@ import java.util.concurrent.Executors;
  */
 public final class Dashboard {
 
-    private static final int CLOCK = 0, WEATHER = 1, CALENDAR = 2;
+    private static final int CLOCK = 0, WEATHER = 1, CALENDAR = 2, HOT_TEXT = 3, HOT_IMG = 4;
     private static final long WEATHER_MAX_AGE = 30 * 60_000L;
 
     private static Dashboard instance;
@@ -33,6 +33,9 @@ public final class Dashboard {
     private int last = -1;
     private volatile WeatherService.Weather weather;
     private volatile long weatherTriedAt;
+    private volatile HotShot hotShot;
+    private long hotTriedAt;
+    private boolean hotLoading;
 
     private Dashboard(Context ctx) {
         this.ctx = ctx;
@@ -70,6 +73,7 @@ public final class Dashboard {
                 main.postDelayed(this, 3000);
                 return;
             }
+            maybeFetchHotShot();
             bg.execute(Dashboard.this::showNext);
             main.postDelayed(this, prefs.cycleSeconds() * 1000L);
         }
@@ -84,6 +88,9 @@ public final class Dashboard {
             screens.add(CLOCK);
             if (prefs.showWeather() && weather != null) screens.add(WEATHER);
             if (ev != null) screens.add(CALENDAR);
+            HotShot hs = prefs.showHotShot() ? hotShot : null;
+            if (hs != null && hs.thumb != null) screens.add(HOT_IMG);
+            if (hs != null) screens.add(HOT_TEXT);
 
             int idx = screens.indexOf(last);
             int next = screens.get((idx + 1) % screens.size());
@@ -95,6 +102,12 @@ public final class Dashboard {
                     WeatherService.Weather w = weather;
                     led.showImage(WeatherScreen.render(w.temp, w.max, w.min, w.code, w.day, w.rainPct));
                     break;
+                case HOT_IMG:
+                    led.showImage(hs.thumb);
+                    break;
+                case HOT_TEXT:
+                    led.showScrollText("Gorący strzał: ", 0xFF3D00, hs.displayText());
+                    break;
                 case CALENDAR:
                     led.showScrollText(CalendarReader.timeLabel(ev), 0xB388FF, ev.title);
                     break;
@@ -104,6 +117,47 @@ public final class Dashboard {
         } catch (Exception e) {
             AppLog.i("Tablica: " + e);
         }
+    }
+
+    /** Aktualna temperatura (dla wizualizera na ramce) albo null. */
+    public Double currentTemp() {
+        WeatherService.Weather w = weather;
+        if (w == null || System.currentTimeMillis() - w.fetchedAt > 2 * WEATHER_MAX_AGE) {
+            bg.execute(this::refreshWeatherIfNeeded);
+            return w == null ? null : w.temp;
+        }
+        return w.temp;
+    }
+
+    /** Gorący Strzał: pobieramy tylko po zmianie o 10:00 i 22:00 (wątek główny – WebView). */
+    private void maybeFetchHotShot() {
+        if (!prefs.showHotShot() || hotLoading) return;
+        long now = System.currentTimeMillis();
+        if (!HotShot.stale(hotShot, now)) return;
+        if (now - hotTriedAt < 10 * 60_000L) return; // po błędzie próbujemy co 10 min
+        fetchHotShotNow();
+    }
+
+    /** Wymusza pobranie (przycisk w aplikacji). Wywoływać w wątku głównym. */
+    public void fetchHotShotNow() {
+        if (hotLoading) return;
+        hotLoading = true;
+        hotTriedAt = System.currentTimeMillis();
+        AppLog.i("Sprawdzam Gorący Strzał na x-kom.pl…");
+        HotShot.fetch(ctx, h -> {
+            hotLoading = false;
+            if (h == null) return;
+            // promocja z poprzedniej tury może jeszcze wisieć tuż po 10:00/22:00
+            HotShot old = hotShot;
+            if (old != null && old.name.equals(h.name) && h.fetchedAt - HotShot.lastChange(h.fetchedAt) < 15 * 60_000L) {
+                hotTriedAt = System.currentTimeMillis() - 5 * 60_000L; // spróbuj ponownie za ~5 min
+            }
+            hotShot = h;
+        });
+    }
+
+    public HotShot hotShot() {
+        return hotShot;
     }
 
     private void refreshWeatherIfNeeded() {

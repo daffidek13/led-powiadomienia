@@ -116,6 +116,8 @@ public class MainActivity extends Activity {
         root.addView(city);
         button("Ustaw miasto dla pogody", v -> setCity(city.getText().toString()));
         button("Pokaż pogodę teraz", v -> showWeatherNow());
+        toggle("Pokazuj Gorący Strzał x-kom (sprawdza o 10:00 i 22:00)", prefs.showHotShot(), prefs::setShowHotShot);
+        button("Sprawdź Gorący Strzał teraz", v -> Dashboard.get(this).fetchHotShotNow());
 
         header("Muzyka, zdjęcia i filmy");
         vizButton = button("", v -> toggleVisualizer());
@@ -126,7 +128,8 @@ public class MainActivity extends Activity {
                 main.postDelayed(() -> VisualizerService.start(this), 800);
             }
         });
-        slider("Styl wizualizera", "", 1, 5, prefs.vizStyle() + 1, v -> prefs.setVizStyle(v - 1));
+        toggle("Wizualizer na ramce (w środku godzina i pogoda)", prefs.vizEdge(), prefs::setVizEdge);
+        slider("Styl wizualizera pełnoekranowego", "", 1, 5, prefs.vizStyle() + 1, v -> prefs.setVizStyle(v - 1));
         button("Wyślij zdjęcie z galerii", v -> pick("image/*", REQ_PHOTO));
         slider("Film: początek od", " s", 0, 300, prefs.videoStart(), prefs::setVideoStart);
         slider("Film: długość klipu", " s", 2, 10, prefs.videoLength(), prefs::setVideoLength);

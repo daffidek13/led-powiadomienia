@@ -150,12 +150,30 @@ public class VisualizerService extends Service {
         micThread.start();
     }
 
+    private int[] peakLevels = new int[AudioBands.BANDS];
+
     private void push(int[] levels) {
+        Prefs prefs = new Prefs(this);
         long now = System.currentTimeMillis();
+        if (prefs.vizEdge()) {
+            // zapamiętujemy szczyty między klatkami, żeby żaden "bit" nie umknął
+            for (int i = 0; i < levels.length; i++) peakLevels[i] = Math.max(peakLevels[i], levels[i]);
+            if (now - lastSend < 100) return;
+            lastSend = now;
+            int[] l = peakLevels;
+            peakLevels = new int[AudioBands.BANDS];
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            String time = String.format(java.util.Locale.US, "%d:%02d",
+                    c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
+            String date = String.format(java.util.Locale.US, "%d.%02d",
+                    c.get(java.util.Calendar.DAY_OF_MONTH), c.get(java.util.Calendar.MONTH) + 1);
+            Double temp = prefs.showWeather() ? Dashboard.get(this).currentTemp() : null;
+            LedClient.get(this).sendFrame(EdgeFrame.render(l, time, temp, date));
+            return;
+        }
         if (now - lastSend < MIN_FRAME_MS) return;
         lastSend = now;
-        int style = new Prefs(this).vizStyle();
-        LedClient.get(this).sendRhythm(IPixelProtocol.rhythm(style, levels));
+        LedClient.get(this).sendRhythm(IPixelProtocol.rhythm(prefs.vizStyle(), levels));
     }
 
     @Override
