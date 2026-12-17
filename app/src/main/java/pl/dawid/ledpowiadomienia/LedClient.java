@@ -87,7 +87,10 @@ public final class LedClient {
                 if (!sendText(label, labelColor, body)) return;
                 AppLog.i("Wysłano: " + label + shorten(body));
                 Thread.sleep(prefs.duration() * 1000L);
-                if (prefs.clockAfter() && !prefs.dashboard() && worker.getQueue().isEmpty()) {
+                List<byte[]> held = heldWindows;
+                if (hold && held != null && worker.getQueue().isEmpty()) {
+                    for (byte[] w : held) sendMessage(w, true); // wracamy do zdjęcia/animacji
+                } else if (prefs.clockAfter() && !prefs.dashboard() && worker.getQueue().isEmpty()) {
                     sendMessage(clockCommand(), true);
                 }
             } catch (InterruptedException ignored) {
@@ -126,6 +129,62 @@ public final class LedClient {
                 }
             } catch (Exception e) {
                 AppLog.i("Błąd obrazka: " + e);
+                closeGatt();
+            }
+            scheduleIdle();
+        });
+    }
+
+    /** Klatka wizualizera – wysyłana bez czekania; gdy ekran jest zajęty, klatka przepada. */
+    public void sendRhythm(byte[] cmd) {
+        if (System.currentTimeMillis() < busyUntil || !worker.getQueue().isEmpty()) return;
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                if (ensureConnected()) writeChunk(cmd, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE, 1);
+            } catch (Exception e) {
+                AppLog.i("Błąd wizualizera: " + e);
+                closeGatt();
+            }
+            scheduleIdle();
+        });
+    }
+
+    // ---- zdjęcie / animacja "przypięte" do ekranu (tablica wtedy czeka)
+
+    private volatile boolean hold;
+    private volatile List<byte[]> heldWindows;
+
+    public boolean mediaHold() { return hold; }
+
+    public void releaseHold() {
+        hold = false;
+        heldWindows = null;
+    }
+
+    /** Zdjęcie 32x32 zostaje na ekranie, aż wrócisz do tablicy. */
+    public void holdPhoto(int[] rgb32x32) {
+        holdWindows(IPixelProtocol.imageWindows(PngEncoder.encodeRgb(rgb32x32, 32, 32), 0), "Zdjęcie");
+    }
+
+    /** Animowany GIF 32x32 – ekran odtwarza go w pętli, aż wrócisz do tablicy. */
+    public void holdGif(byte[] gif) {
+        holdWindows(IPixelProtocol.gifWindows(gif, 0), "Animacja");
+    }
+
+    private void holdWindows(List<byte[]> windows, String what) {
+        hold = true;
+        heldWindows = windows;
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                if (ensureConnected()) {
+                    boolean ok = true;
+                    for (byte[] w : windows) ok &= sendMessage(w, true);
+                    AppLog.i(what + (ok ? " wysłane." : " wysłane, ale ekran nie potwierdził."));
+                }
+            } catch (Exception e) {
+                AppLog.i("Błąd: " + e);
                 closeGatt();
             }
             scheduleIdle();
@@ -289,15 +348,18 @@ public final class LedClient {
     }
 
     private boolean writeChunk(byte[] part) throws InterruptedException {
-        for (int tries = 0; tries < 3; tries++) {
+        return writeChunk(part, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT, 3);
+    }
+
+    private boolean writeChunk(byte[] part, int writeType, int maxTries) throws InterruptedException {
+        for (int tries = 0; tries < maxTries; tries++) {
             writeLatch = new CountDownLatch(1);
             lastOpOk = false;
             boolean started;
             if (Build.VERSION.SDK_INT >= 33) {
-                started = gatt.writeCharacteristic(writeChar, part,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS;
+                started = gatt.writeCharacteristic(writeChar, part, writeType) == BluetoothGatt.GATT_SUCCESS;
             } else {
-                writeChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                writeChar.setWriteType(writeType);
                 writeChar.setValue(part);
                 started = gatt.writeCharacteristic(writeChar);
             }
@@ -326,7 +388,7 @@ public final class LedClient {
 
     private void scheduleIdle() {
         cancelIdle();
-        if (prefs.dashboard() && prefs.enabled()) return; // tablica i tak zaraz coś wyśle
+        if ((prefs.dashboard() && prefs.enabled()) || VisualizerService.running || hold) return; // zostajemy połączeni
         idleTask = worker.schedule(() -> {
             if (gatt != null) {
                 closeGatt();

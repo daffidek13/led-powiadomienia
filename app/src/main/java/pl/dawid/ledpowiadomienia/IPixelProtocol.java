@@ -91,6 +91,29 @@ public final class IPixelProtocol {
         return frameWindows(payload.toByteArray(), 0x00, 0x01, 0x00, saveSlot);
     }
 
+    /** Animacja GIF w rozmiarze ekranu – ekran odtwarza ją sam, w pętli. */
+    public static List<byte[]> gifWindows(byte[] gif, int saveSlot) {
+        return frameWindows(gif, 0x03, 0x00, 0x02, saveSlot);
+    }
+
+    /**
+     * Tryb rytmu (wizualizer): 11 słupków, poziom 0..15, styl 0..4.
+     * Ekran nie odsyła potwierdzenia na tę komendę.
+     */
+    public static byte[] rhythm(int style, int[] levels) {
+        byte[] b = new byte[16];
+        b[0] = 16;
+        b[1] = 0;
+        b[2] = 1;
+        b[3] = 2;
+        b[4] = (byte) Math.max(0, Math.min(4, style));
+        for (int i = 0; i < 11; i++) {
+            int v = i < levels.length ? levels[i] : 0;
+            b[5 + i] = (byte) Math.max(0, Math.min(15, v));
+        }
+        return b;
+    }
+
     /** Obrazek PNG (RGB, w rozmiarze ekranu). */
     public static List<byte[]> imageWindows(byte[] png, int saveSlot) {
         return frameWindows(png, 0x02, 0x00, 0x00, saveSlot);

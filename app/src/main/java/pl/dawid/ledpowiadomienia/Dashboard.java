@@ -66,7 +66,7 @@ public final class Dashboard {
                 return;
             }
             LedClient led = LedClient.get(ctx);
-            if (led.isBusy()) {
+            if (led.isBusy() || VisualizerService.running || led.mediaHold()) {
                 main.postDelayed(this, 3000);
                 return;
             }

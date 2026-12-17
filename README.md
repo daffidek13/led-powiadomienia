@@ -24,6 +24,12 @@ Gdy nie ma powiadomień, ekran sam zmienia się co kilkanaście sekund:
 
 Miasto ustawiasz w aplikacji (domyślnie Częstochowa).
 
+## Muzyka, zdjęcia, filmy
+- **Wizualizer muzyki** – 11 słupków w rytm tego, co gra w telefonie (albo z mikrofonu), 5 wbudowanych stylów ekranu.
+- **Zdjęcie z galerii** – kadrowane do kwadratu i zmniejszane do 32×32.
+- **Fragment filmu** – 2–10 s przerobione na animowany GIF 32×32, który ekran odtwarza w pętli.
+- Zdjęcie/animacja zostaje na ekranie (powiadomienia wskakują na chwilę), aż klikniesz „Wróć do tablicy”.
+
 ## Ustawienia
 - wybór aplikacji (nic nie zaznaczone = wszystkie),
 - ukrywanie treści (wtedy widać tylko nadawcę),

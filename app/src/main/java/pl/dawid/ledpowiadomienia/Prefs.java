@@ -66,6 +66,22 @@ public final class Prefs {
                 .putLong("lon", Double.doubleToLongBits(lon)).apply();
     }
 
+    // ---- multimedia
+
+    /** Styl wizualizera 0..4 (wbudowane w ekran). */
+    public int vizStyle() { return sp.getInt("vizStyle", 0); }
+    public void setVizStyle(int v) { sp.edit().putInt("vizStyle", v).apply(); }
+
+    /** true = mikrofon, false = muzyka grana w telefonie. */
+    public boolean vizMic() { return sp.getBoolean("vizMic", false); }
+    public void setVizMic(boolean v) { sp.edit().putBoolean("vizMic", v).apply(); }
+
+    public int videoStart() { return sp.getInt("videoStart", 0); }
+    public void setVideoStart(int v) { sp.edit().putInt("videoStart", v).apply(); }
+
+    public int videoLength() { return sp.getInt("videoLength", 5); }
+    public void setVideoLength(int v) { sp.edit().putInt("videoLength", v).apply(); }
+
     /** Pusty zbiór = wszystkie aplikacje. */
     public Set<String> allowedApps() {
         return new HashSet<>(sp.getStringSet("apps", new HashSet<>()));

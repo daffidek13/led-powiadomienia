@@ -44,6 +44,8 @@ public class MainActivity extends Activity {
     private Prefs prefs;
     private TextView status, device, log;
     private EditText city;
+    private Button vizButton;
+    private static final int REQ_PHOTO = 10, REQ_VIDEO = 11;
     private LinearLayout root;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -114,6 +116,22 @@ public class MainActivity extends Activity {
         root.addView(city);
         button("Ustaw miasto dla pogody", v -> setCity(city.getText().toString()));
         button("Pokaż pogodę teraz", v -> showWeatherNow());
+
+        header("Muzyka, zdjęcia i filmy");
+        vizButton = button("", v -> toggleVisualizer());
+        toggle("Wizualizer słucha mikrofonu (zamiast muzyki z telefonu)", prefs.vizMic(), v -> {
+            prefs.setVizMic(v);
+            if (VisualizerService.running) {
+                VisualizerService.stop(this);
+                main.postDelayed(() -> VisualizerService.start(this), 800);
+            }
+        });
+        slider("Styl wizualizera", "", 1, 5, prefs.vizStyle() + 1, v -> prefs.setVizStyle(v - 1));
+        button("Wyślij zdjęcie z galerii", v -> pick("image/*", REQ_PHOTO));
+        slider("Film: początek od", " s", 0, 300, prefs.videoStart(), prefs::setVideoStart);
+        slider("Film: długość klipu", " s", 2, 10, prefs.videoLength(), prefs::setVideoLength);
+        button("Wyślij fragment filmu", v -> pick("video/*", REQ_VIDEO));
+        button("Wróć do tablicy", v -> backToDashboard());
         button("Wyślij test", v -> LedClient.get(this).showMessage("Test: ",
                 0xFFC107, "Zażółć gęślą jaźń – działa!"));
         button("Pokaż zegar", v -> LedClient.get(this).showClock());
@@ -135,6 +153,7 @@ public class MainActivity extends Activity {
         super.onResume();
         refresh();
         restartDashboard();
+        updateVizButton();
         AppLog.setListener(all -> log.setText(all));
         log.setText(AppLog.text());
     }
@@ -328,6 +347,81 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // ------------------------------------------------------------ multimedia
+
+    private void updateVizButton() {
+        if (vizButton != null) {
+            vizButton.setText(VisualizerService.running ? "⏹ Wyłącz wizualizer muzyki" : "🎵 Włącz wizualizer muzyki");
+        }
+    }
+
+    private void toggleVisualizer() {
+        if (VisualizerService.running) {
+            VisualizerService.stop(this);
+            main.postDelayed(this::updateVizButton, 500);
+            return;
+        }
+        List<String> need = new ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!need.isEmpty()) {
+            toast("Wizualizer potrzebuje dostępu do dźwięku – zezwól i kliknij jeszcze raz.");
+            requestPermissions(need.toArray(new String[0]), 3);
+            return;
+        }
+        LedClient.get(this).releaseHold();
+        VisualizerService.start(this);
+        main.postDelayed(this::updateVizButton, 500);
+    }
+
+    private void pick(String mime, int req) {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.setType(mime);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(Intent.createChooser(i, "Wybierz"), req);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        final android.net.Uri uri = data.getData();
+        if (VisualizerService.running) VisualizerService.stop(this);
+        if (req == REQ_PHOTO) {
+            new Thread(() -> {
+                try {
+                    LedClient.get(this).holdPhoto(MediaTools.photo(this, uri));
+                } catch (Exception e) {
+                    AppLog.i("Zdjęcie: " + e.getMessage());
+                }
+            }).start();
+        } else if (req == REQ_VIDEO) {
+            toast("Przerabiam film na animację…");
+            final int start = prefs.videoStart(), len = prefs.videoLength();
+            new Thread(() -> {
+                try {
+                    byte[] gif = MediaTools.videoGif(this, uri, start, len, AppLog::i);
+                    LedClient.get(this).holdGif(gif);
+                } catch (Exception e) {
+                    AppLog.i("Film: " + e.getMessage());
+                }
+            }).start();
+        }
+    }
+
+    private void backToDashboard() {
+        LedClient.get(this).releaseHold();
+        if (VisualizerService.running) VisualizerService.stop(this);
+        else LedClient.get(this).showClock();
+        main.postDelayed(this::updateVizButton, 500);
+        restartDashboard();
+    }
+
     // ------------------------------------------------------------ UI pomocnicze
 
     private void header(String text) {
@@ -342,12 +436,13 @@ public class MainActivity extends Activity {
     private interface IntSetter { void set(int v); }
     private interface BoolSetter { void set(boolean v); }
 
-    private void button(String text, View.OnClickListener l) {
+    private Button button(String text, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
         b.setOnClickListener(l);
         root.addView(b);
+        return b;
     }
 
     private void toggle(String text, boolean value, BoolSetter setter) {
