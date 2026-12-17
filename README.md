@@ -29,7 +29,8 @@ W tablicy pojawia się miniaturka produktu i przewijany tekst: nazwa, cena, raba
 Strona x-kom.pl jest sprawdzana tylko po 10:00 i 22:00 (ukryta przeglądarka w telefonie). Jeśli odczyt się nie uda, w dzienniku pojawi się fragment tekstu strony – wystarczy go wkleić do Claude'a.
 
 ## Muzyka, zdjęcia, filmy
-- **Wizualizer na ramce** (domyślnie) – słupki muzyki na krawędziach, w środku godzina, temperatura i data. Rysowany w telefonie, więc wolniejszy (kilka klatek/s – licznik w dzienniku).
+- **Rytm góra/dół + wstawki** (domyślnie) – płynny wbudowany styl 4, a co 20 s na 3 s zegar z temperaturą albo pogoda (do ustawienia).
+- **Wizualizer na ramce** – słupki muzyki na krawędziach, w środku godzina, temperatura i data. Rysowany w telefonie, więc wolniejszy (kilka klatek/s – licznik w dzienniku).
 - **Wizualizer pełnoekranowy** – 11 słupków w rytm tego, co gra w telefonie (albo z mikrofonu), 5 wbudowanych stylów ekranu.
 - **Zdjęcie z galerii** – kadrowane do kwadratu i zmniejszane do 32×32.
 - **Fragment filmu** – 2–10 s przerobione na animowany GIF 32×32, który ekran odtwarza w pętli.

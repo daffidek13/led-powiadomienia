@@ -44,7 +44,11 @@ public class MainActivity extends Activity {
     private Prefs prefs;
     private TextView status, device, log;
     private EditText city;
-    private Button vizButton;
+    private Button vizButton, vizModeButton;
+    private static final String[] VIZ_MODES = {
+            "Pełny ekran (płynny, wybrany styl)",
+            "Ramka rysowana w telefonie (info cały czas, wolniejsza)",
+            "Rytm góra/dół + wstawki z informacjami (płynny)"};
     private static final int REQ_PHOTO = 10, REQ_VIDEO = 11;
     private LinearLayout root;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -128,8 +132,11 @@ public class MainActivity extends Activity {
                 main.postDelayed(() -> VisualizerService.start(this), 800);
             }
         });
-        toggle("Wizualizer na ramce (w środku godzina i pogoda)", prefs.vizEdge(), prefs::setVizEdge);
-        slider("Styl wizualizera pełnoekranowego", "", 1, 5, prefs.vizStyle() + 1, v -> prefs.setVizStyle(v - 1));
+        vizModeButton = button("", v -> chooseVizMode());
+        updateVizModeButton();
+        slider("Wstawka z informacjami co", " s", 10, 120, prefs.infoEvery(), prefs::setInfoEvery);
+        slider("Długość wstawki", " s", 2, 10, prefs.infoDuration(), prefs::setInfoDuration);
+        slider("Styl (tylko tryb pełnoekranowy)", "", 1, 5, prefs.vizStyle() + 1, v -> prefs.setVizStyle(v - 1));
         button("Wyślij zdjęcie z galerii", v -> pick("image/*", REQ_PHOTO));
         slider("Film: początek od", " s", 0, 300, prefs.videoStart(), prefs::setVideoStart);
         slider("Film: długość klipu", " s", 2, 10, prefs.videoLength(), prefs::setVideoLength);
@@ -380,6 +387,21 @@ public class MainActivity extends Activity {
         LedClient.get(this).releaseHold();
         VisualizerService.start(this);
         main.postDelayed(this::updateVizButton, 500);
+    }
+
+    private void updateVizModeButton() {
+        vizModeButton.setText("Tryb wizualizera: " + VIZ_MODES[prefs.vizMode()]);
+    }
+
+    private void chooseVizMode() {
+        new AlertDialog.Builder(this)
+                .setTitle("Tryb wizualizera")
+                .setSingleChoiceItems(VIZ_MODES, prefs.vizMode(), (d, which) -> {
+                    prefs.setVizMode(which);
+                    updateVizModeButton();
+                    d.dismiss();
+                })
+                .show();
     }
 
     private void pick(String mime, int req) {

@@ -152,28 +152,66 @@ public class VisualizerService extends Service {
 
     private int[] peakLevels = new int[AudioBands.BANDS];
 
+    /** Styl wbudowany w ekran: rytm na górze i na dole, pusty środek (4. na liście). */
+    private static final int HYBRID_STYLE = 3;
+    private long nextInfoAt, infoUntil;
+    private int infoIndex;
+
     private void push(int[] levels) {
         Prefs prefs = new Prefs(this);
         long now = System.currentTimeMillis();
-        if (prefs.vizEdge()) {
+        int mode = prefs.vizMode();
+
+        if (mode == Prefs.VIZ_EDGE) {
             // zapamiętujemy szczyty między klatkami, żeby żaden "bit" nie umknął
             for (int i = 0; i < levels.length; i++) peakLevels[i] = Math.max(peakLevels[i], levels[i]);
             if (now - lastSend < 100) return;
             lastSend = now;
             int[] l = peakLevels;
             peakLevels = new int[AudioBands.BANDS];
-            java.util.Calendar c = java.util.Calendar.getInstance();
-            String time = String.format(java.util.Locale.US, "%d:%02d",
-                    c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
-            String date = String.format(java.util.Locale.US, "%d.%02d",
-                    c.get(java.util.Calendar.DAY_OF_MONTH), c.get(java.util.Calendar.MONTH) + 1);
             Double temp = prefs.showWeather() ? Dashboard.get(this).currentTemp() : null;
-            LedClient.get(this).sendFrame(EdgeFrame.render(l, time, temp, date));
+            LedClient.get(this).sendFrame(EdgeFrame.render(l, timeNow(), temp, dateNow()));
             return;
         }
+
+        if (mode == Prefs.VIZ_HYBRID) {
+            if (nextInfoAt == 0) nextInfoAt = now + prefs.infoEvery() * 1000L;
+            if (now < infoUntil) return;          // trwa wstawka – muzyka czeka
+            if (now >= nextInfoAt) {               // czas na wstawkę
+                infoUntil = now + prefs.infoDuration() * 1000L;
+                nextInfoAt = now + prefs.infoEvery() * 1000L;
+                LedClient.get(this).sendFrame(infoCard(prefs));
+                return;
+            }
+        }
+
         if (now - lastSend < MIN_FRAME_MS) return;
         lastSend = now;
-        LedClient.get(this).sendRhythm(IPixelProtocol.rhythm(prefs.vizStyle(), levels));
+        int style = mode == Prefs.VIZ_HYBRID ? HYBRID_STYLE : prefs.vizStyle();
+        LedClient.get(this).sendRhythm(IPixelProtocol.rhythm(style, levels));
+    }
+
+    /** Wstawka: na zmianę zegar (z temperaturą i datą) i ekran pogody. */
+    private int[] infoCard(Prefs prefs) {
+        Dashboard d = Dashboard.get(this);
+        WeatherService.Weather w = prefs.showWeather() ? d.weather() : null;
+        int card = infoIndex++ % 2;
+        if (card == 1 && w != null) {
+            return WeatherScreen.render(w.temp, w.max, w.min, w.code, w.day, w.rainPct);
+        }
+        return EdgeFrame.render(new int[AudioBands.BANDS], timeNow(), w == null ? null : w.temp, dateNow());
+    }
+
+    private static String timeNow() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return String.format(java.util.Locale.US, "%d:%02d",
+                c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
+    }
+
+    private static String dateNow() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return String.format(java.util.Locale.US, "%d.%02d",
+                c.get(java.util.Calendar.DAY_OF_MONTH), c.get(java.util.Calendar.MONTH) + 1);
     }
 
     @Override

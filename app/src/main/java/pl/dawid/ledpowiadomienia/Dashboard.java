@@ -156,6 +156,11 @@ public final class Dashboard {
         });
     }
 
+    public WeatherService.Weather weather() {
+        currentTemp(); // przy okazji odświeży, jeśli trzeba
+        return weather;
+    }
+
     public HotShot hotShot() {
         return hotShot;
     }

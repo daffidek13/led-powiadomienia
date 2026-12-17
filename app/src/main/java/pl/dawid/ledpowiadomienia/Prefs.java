@@ -76,9 +76,20 @@ public final class Prefs {
     public boolean vizMic() { return sp.getBoolean("vizMic", false); }
     public void setVizMic(boolean v) { sp.edit().putBoolean("vizMic", v).apply(); }
 
-    /** Wizualizer na ramce (rysowany w telefonie) zamiast pełnoekranowego. */
-    public boolean vizEdge() { return sp.getBoolean("vizEdge", true); }
-    public void setVizEdge(boolean v) { sp.edit().putBoolean("vizEdge", v).apply(); }
+    /** Tryby wizualizera. */
+    public static final int VIZ_FULL = 0, VIZ_EDGE = 1, VIZ_HYBRID = 2;
+
+    /** 0 = pełny ekran (wbudowany), 1 = ramka rysowana w telefonie, 2 = styl 4 + wstawki z informacjami. */
+    public int vizMode() { return sp.getInt("vizMode", VIZ_HYBRID); }
+    public void setVizMode(int v) { sp.edit().putInt("vizMode", v).apply(); }
+
+    /** Co ile sekund wstawka z informacjami (tryb 2). */
+    public int infoEvery() { return sp.getInt("infoEvery", 20); }
+    public void setInfoEvery(int v) { sp.edit().putInt("infoEvery", v).apply(); }
+
+    /** Ile sekund trwa wstawka. */
+    public int infoDuration() { return sp.getInt("infoDur", 3); }
+    public void setInfoDuration(int v) { sp.edit().putInt("infoDur", v).apply(); }
 
     public boolean showHotShot() { return sp.getBoolean("hotshot", true); }
     public void setShowHotShot(boolean v) { sp.edit().putBoolean("hotshot", v).apply(); }
