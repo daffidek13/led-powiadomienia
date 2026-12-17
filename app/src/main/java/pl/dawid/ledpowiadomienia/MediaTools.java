@@ -26,9 +26,9 @@ public final class MediaTools {
             ImageDecoder.Source s = ImageDecoder.createSource(ctx.getContentResolver(), uri);
             src = ImageDecoder.decodeBitmap(s, (decoder, info, source) -> {
                 decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE); // obraca wg EXIF sam
-                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                int scale = Math.max(1, Math.min(w, h) / 256);
-                decoder.setTargetSize(Math.max(1, w / scale), Math.max(1, h / scale));
+                int iw = info.getSize().getWidth(), ih = info.getSize().getHeight();
+                int scale = Math.max(1, Math.min(iw, ih) / 256);
+                decoder.setTargetSize(Math.max(1, iw / scale), Math.max(1, ih / scale));
             });
         } else {
             BitmapFactory.Options o = new BitmapFactory.Options();
