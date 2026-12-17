@@ -91,6 +91,11 @@ public final class IPixelProtocol {
         return frameWindows(payload.toByteArray(), 0x00, 0x01, 0x00, saveSlot);
     }
 
+    /** Obrazek PNG (RGB, w rozmiarze ekranu). */
+    public static List<byte[]> imageWindows(byte[] png, int saveSlot) {
+        return frameWindows(png, 0x02, 0x00, 0x00, saveSlot);
+    }
+
     /** Dzieli dane na okna 12 KB z nagłówkiem, rozmiarem i CRC32. */
     static List<byte[]> frameWindows(byte[] data, int type0, int type1, int tailFlag, int saveSlot) {
         CRC32 crc = new CRC32();

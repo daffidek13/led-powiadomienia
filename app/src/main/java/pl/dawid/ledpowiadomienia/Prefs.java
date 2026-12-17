@@ -42,6 +42,30 @@ public final class Prefs {
     public int textSize() { return sp.getInt("textSize", 24); }
     public void setTextSize(int v) { sp.edit().putInt("textSize", v).apply(); }
 
+    // ---- tablica (zegar / pogoda / kalendarz)
+
+    public boolean dashboard() { return sp.getBoolean("dashboard", true); }
+    public void setDashboard(boolean v) { sp.edit().putBoolean("dashboard", v).apply(); }
+
+    public boolean showWeather() { return sp.getBoolean("weather", true); }
+    public void setShowWeather(boolean v) { sp.edit().putBoolean("weather", v).apply(); }
+
+    public boolean showCalendar() { return sp.getBoolean("calendar", true); }
+    public void setShowCalendar(boolean v) { sp.edit().putBoolean("calendar", v).apply(); }
+
+    /** Co ile sekund zmienia się ekran tablicy. */
+    public int cycleSeconds() { return sp.getInt("cycle", 15); }
+    public void setCycleSeconds(int v) { sp.edit().putInt("cycle", v).apply(); }
+
+    public String city() { return sp.getString("city", "Częstochowa"); }
+    public double lat() { return Double.longBitsToDouble(sp.getLong("lat", Double.doubleToLongBits(50.8118))); }
+    public double lon() { return Double.longBitsToDouble(sp.getLong("lon", Double.doubleToLongBits(19.1203))); }
+    public void setPlace(String city, double lat, double lon) {
+        sp.edit().putString("city", city)
+                .putLong("lat", Double.doubleToLongBits(lat))
+                .putLong("lon", Double.doubleToLongBits(lon)).apply();
+    }
+
     /** Pusty zbiór = wszystkie aplikacje. */
     public Set<String> allowedApps() {
         return new HashSet<>(sp.getStringSet("apps", new HashSet<>()));

@@ -66,26 +66,28 @@ public final class LedClient {
     // ---------------------------------------------------------------- API
 
     /** Pokazuje powiadomienie: etykieta w kolorze aplikacji + treść na biało. */
+    /** Do kiedy trwa wyświetlanie powiadomienia (tablica wtedy czeka). */
+    private volatile long busyUntil;
+
+    /** Czy trwa powiadomienie albo coś czeka w kolejce. */
+    public boolean isBusy() {
+        return System.currentTimeMillis() < busyUntil || !worker.getQueue().isEmpty();
+    }
+
     public void showMessage(String label, int labelColor, String body) {
         if (worker.getQueue().size() > 4) {
             AppLog.i("Za dużo powiadomień w kolejce, pomijam: " + label);
             return;
         }
+        busyUntil = System.currentTimeMillis() + prefs.duration() * 1000L + 5000;
         worker.execute(() -> {
             cancelIdle();
             try {
-                TextRenderer.Chunks ch = TextRenderer.render(
-                        new String[]{label, body},
-                        new int[]{labelColor, 0xFFFFFF},
-                        prefs.textSize());
-                List<byte[]> windows = IPixelProtocol.textWindows(ch.rows, ch.colors,
-                        IPixelProtocol.ANIM_SCROLL_LEFT, prefs.speed(), labelColor, 0);
-                if (!ensureConnected()) return;
-                boolean ok = true;
-                for (byte[] w : windows) ok &= sendMessage(w, true);
-                AppLog.i((ok ? "Wysłano: " : "Wysłano (bez potwierdzenia): ") + label + " " + shorten(body));
+                busyUntil = System.currentTimeMillis() + prefs.duration() * 1000L + 5000;
+                if (!sendText(label, labelColor, body)) return;
+                AppLog.i("Wysłano: " + label + shorten(body));
                 Thread.sleep(prefs.duration() * 1000L);
-                if (prefs.clockAfter() && worker.getQueue().isEmpty()) {
+                if (prefs.clockAfter() && !prefs.dashboard() && worker.getQueue().isEmpty()) {
                     sendMessage(clockCommand(), true);
                 }
             } catch (InterruptedException ignored) {
@@ -93,9 +95,55 @@ public final class LedClient {
                 AppLog.i("Błąd: " + e);
                 closeGatt();
             } finally {
+                busyUntil = 0;
                 scheduleIdle();
             }
         });
+    }
+
+    /** Przewijany tekst bez czekania (używa tablica). */
+    public void showScrollText(String label, int labelColor, String body) {
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                sendText(label, labelColor, body);
+            } catch (Exception e) {
+                AppLog.i("Błąd: " + e);
+                closeGatt();
+            }
+            scheduleIdle();
+        });
+    }
+
+    /** Obrazek 32x32 (piksele 0xRRGGBB). */
+    public void showImage(int[] rgb32x32) {
+        worker.execute(() -> {
+            cancelIdle();
+            try {
+                byte[] png = PngEncoder.encodeRgb(rgb32x32, 32, 32);
+                if (ensureConnected()) {
+                    for (byte[] w : IPixelProtocol.imageWindows(png, 0)) sendMessage(w, true);
+                }
+            } catch (Exception e) {
+                AppLog.i("Błąd obrazka: " + e);
+                closeGatt();
+            }
+            scheduleIdle();
+        });
+    }
+
+    private boolean sendText(String label, int labelColor, String body) throws InterruptedException {
+        TextRenderer.Chunks ch = TextRenderer.render(
+                new String[]{label, body},
+                new int[]{labelColor, 0xFFFFFF},
+                prefs.textSize());
+        List<byte[]> windows = IPixelProtocol.textWindows(ch.rows, ch.colors,
+                IPixelProtocol.ANIM_SCROLL_LEFT, prefs.speed(), labelColor, 0);
+        if (!ensureConnected()) return false;
+        boolean ok = true;
+        for (byte[] w : windows) ok &= sendMessage(w, true);
+        if (!ok) AppLog.i("Ekran nie potwierdził odbioru tekstu.");
+        return true;
     }
 
     public void applyBrightness() {
@@ -278,6 +326,7 @@ public final class LedClient {
 
     private void scheduleIdle() {
         cancelIdle();
+        if (prefs.dashboard() && prefs.enabled()) return; // tablica i tak zaraz coś wyśle
         idleTask = worker.schedule(() -> {
             if (gatt != null) {
                 closeGatt();

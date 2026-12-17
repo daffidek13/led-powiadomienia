@@ -19,6 +19,12 @@ public class NotifService extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         AppLog.i("Nasłuch powiadomień aktywny.");
+        Dashboard.get(this).start();
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        Dashboard.get(this).stop();
     }
 
     @Override

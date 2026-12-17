@@ -16,6 +16,14 @@ Nazwa aplikacji pojawia się w jej kolorze (WhatsApp na zielono, Messenger na ni
 
 Jeśli Android blokuje dostęp do powiadomień („ustawienie ograniczone”): Ustawienia → Aplikacje → LED Powiadomienia → menu ⋮ → „Zezwalaj na ustawienia z ograniczeniami”.
 
+## Tablica
+Gdy nie ma powiadomień, ekran sam zmienia się co kilkanaście sekund:
+- **zegar**,
+- **pogoda** (Open-Meteo, bez klucza): ikonka, max/min dnia, aktualna temperatura, niebieski pasek na dole = szansa opadów,
+- **najbliższe wydarzenie** z kalendarza telefonu („Za 25 min: Spotkanie”) – wymaga uprawnienia do kalendarza.
+
+Miasto ustawiasz w aplikacji (domyślnie Częstochowa).
+
 ## Ustawienia
 - wybór aplikacji (nic nie zaznaczone = wszystkie),
 - ukrywanie treści (wtedy widać tylko nadawcę),

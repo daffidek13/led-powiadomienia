@@ -23,6 +23,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -42,6 +43,7 @@ public class MainActivity extends Activity {
 
     private Prefs prefs;
     private TextView status, device, log;
+    private EditText city;
     private LinearLayout root;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -77,7 +79,10 @@ public class MainActivity extends Activity {
         device.setPadding(0, dp(4), 0, dp(12));
         root.addView(device);
 
-        toggle("Wysyłaj powiadomienia na ekran", prefs.enabled(), prefs::setEnabled);
+        toggle("Wysyłaj na ekran (główny włącznik)", prefs.enabled(), v -> {
+            prefs.setEnabled(v);
+            restartDashboard();
+        });
         toggle("Pokazuj treść wiadomości", prefs.showContent(), prefs::setShowContent);
         toggle("Po powiadomieniu wróć do zegara", prefs.clockAfter(), prefs::setClockAfter);
 
@@ -90,6 +95,25 @@ public class MainActivity extends Activity {
         slider("Wielkość tekstu", " px", 14, 30, prefs.textSize(), prefs::setTextSize);
 
         button("Wybierz aplikacje", v -> chooseApps());
+
+        header("Tablica: zegar · pogoda · kalendarz");
+        toggle("Włącz tablicę", prefs.dashboard(), v -> {
+            prefs.setDashboard(v);
+            restartDashboard();
+        });
+        toggle("Pokazuj pogodę", prefs.showWeather(), prefs::setShowWeather);
+        toggle("Pokazuj najbliższe wydarzenie", prefs.showCalendar(), prefs::setShowCalendar);
+        slider("Zmiana ekranu co", " s", 8, 60, prefs.cycleSeconds(), prefs::setCycleSeconds);
+        button("Uprawnienie do kalendarza", v ->
+                requestPermissions(new String[]{Manifest.permission.READ_CALENDAR}, 2));
+
+        city = new EditText(this);
+        city.setSingleLine(true);
+        city.setHint("Miasto, np. Częstochowa");
+        city.setText(prefs.city());
+        root.addView(city);
+        button("Ustaw miasto dla pogody", v -> setCity(city.getText().toString()));
+        button("Pokaż pogodę teraz", v -> showWeatherNow());
         button("Wyślij test", v -> LedClient.get(this).showMessage("Test: ",
                 0xFFC107, "Zażółć gęślą jaźń – działa!"));
         button("Pokaż zegar", v -> LedClient.get(this).showClock());
@@ -110,6 +134,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        restartDashboard();
         AppLog.setListener(all -> log.setText(all));
         log.setText(AppLog.text());
     }
@@ -123,7 +148,9 @@ public class MainActivity extends Activity {
     private void refresh() {
         boolean bt = hasBtPermissions();
         boolean nl = notificationAccess();
-        status.setText((bt ? "✅" : "❌") + " Bluetooth\n" + (nl ? "✅" : "❌") + " Dostęp do powiadomień");
+        boolean cal = CalendarReader.hasPermission(this);
+        status.setText((bt ? "✅" : "❌") + " Bluetooth\n" + (nl ? "✅" : "❌") + " Dostęp do powiadomień\n"
+                + (cal ? "✅" : "➖") + " Kalendarz (opcjonalnie)");
         String mac = prefs.mac();
         device.setText(mac.isEmpty() ? "Wyświetlacz: nie wybrano"
                 : "Wyświetlacz: " + prefs.deviceName() + " (" + mac + ")");
@@ -152,6 +179,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         refresh();
+        restartDashboard();
     }
 
     private boolean notificationAccess() {
@@ -255,7 +283,61 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ------------------------------------------------------------ tablica
+
+    private void restartDashboard() {
+        Dashboard d = Dashboard.get(this);
+        if (prefs.dashboard() && prefs.enabled() && notificationAccess()) d.start();
+        else d.stop();
+    }
+
+    private void setCity(String name) {
+        if (name.trim().isEmpty()) return;
+        toast("Szukam: " + name);
+        new Thread(() -> {
+            try {
+                WeatherService.Place p = WeatherService.geocode(name);
+                main.post(() -> {
+                    if (p == null) {
+                        toast("Nie znaleziono miejscowości");
+                        return;
+                    }
+                    prefs.setPlace(p.name, p.lat, p.lon);
+                    city.setText(p.name);
+                    Dashboard.get(this).invalidateWeather();
+                    toast("Pogoda dla: " + p.name);
+                    showWeatherNow();
+                });
+            } catch (Exception e) {
+                main.post(() -> toast("Błąd sieci: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void showWeatherNow() {
+        new Thread(() -> {
+            try {
+                WeatherService.Weather w = WeatherService.fetch(prefs.lat(), prefs.lon());
+                AppLog.i("Pogoda " + prefs.city() + ": " + Math.round(w.temp) + "°, "
+                        + WeatherService.describe(w.code));
+                LedClient.get(this).showImage(
+                        WeatherScreen.render(w.temp, w.max, w.min, w.code, w.day, w.rainPct));
+            } catch (Exception e) {
+                AppLog.i("Nie udało się pobrać pogody: " + e.getMessage());
+            }
+        }).start();
+    }
+
     // ------------------------------------------------------------ UI pomocnicze
+
+    private void header(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextSize(18);
+        t.setPadding(0, dp(20), 0, dp(4));
+        root.addView(t);
+    }
 
     private interface IntSetter { void set(int v); }
     private interface BoolSetter { void set(boolean v); }
